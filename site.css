@@ -1,0 +1,81 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--line:#ffffff21;--cyan:#7ee2ff;--dim:#aab8cd;scroll-behavior:smooth}
+body{margin:0;background:#060b14;color:#f4f8ff;font:16px/1.7 "Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+a,button{color:inherit;text-decoration:none;transition:color .2s,background .2s}
+button{font:inherit;border:0;background:none;cursor:pointer}
+a:hover,button:hover{color:var(--cyan)}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:5px}
+.wrap{width:min(86%,1280px);margin:auto;position:relative}
+.sky{background:radial-gradient(ellipse at 72% 51%,#0b244a 0%,#060e1e 37%,#03070e 74%);position:relative;overflow:hidden;border-bottom:1px solid var(--line)}
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+header,nav,.brand,.git,.actions,.download,.player,footer{display:flex;align-items:center}
+header{height:84px;justify-content:space-between;border-bottom:1px solid var(--line)}
+.brand{font-size:20px;font-weight:650;letter-spacing:-.6px}
+.brand img{margin-right:11px}
+.brand span{margin-left:5px;font-weight:400;color:#c2d1e6}
+nav{gap:42px;font-size:14px;color:#c4d1de}
+.git{font:550 15px system-ui;gap:10px}
+.hero{display:grid;grid-template-columns:49% 51%;align-items:center;min-height:clamp(520px,calc(100svh - 224px),860px);padding:42px 0}
+.intro{position:relative;z-index:1}
+.eyebrow{display:flex;align-items:center;gap:14px;color:var(--cyan);font-size:14px;font-weight:600;letter-spacing:.17em}
+.eyebrow:before{content:"";width:34px;height:2px;background:currentColor}
+h1,h2,p,figure{margin:0}
+h1{font-size:clamp(42px,5.05vw,77px);font-weight:700;letter-spacing:-.04em;line-height:1.22;margin:24px 0}
+h1::first-line{color:#fcfeff}
+h1{color:#c5e5ff}
+p{color:var(--dim);line-height:1.9}
+.intro p{max-width:25em;font-size:clamp(16px,1.27vw,19px);width:92%}
+.actions{gap:32px;margin:36px 0 14px}
+.download{gap:13px;font-weight:600;background:#246bf0;border-radius:10px;box-shadow:0 7px 35px #1361ff30,inset 0 1px 0 #ffffff44;padding:14px 25px;color:white}
+.download:hover{background:#4084ff;color:white}
+.notes{border-bottom:1px solid #a9bfdc80;font-size:15px}
+small,.times{color:#93a4be;font-size:13px}
+.planet{width:min(100%,max(425px,67svh));position:relative;aspect-ratio:1;justify-self:center}
+.planet:before,.planet:after,.disc,.disc>*{position:absolute;border-radius:50%}
+.planet:before{content:"";inset:1%;box-shadow:0 0 18px #519dff94,0 0 65px #0968d945,0 0 140px #146be129}
+.planet:after{content:"";inset:-4%;border:1px dashed #77b4ef33;pointer-events:none}
+.disc{inset:0;overflow:hidden;clip-path:circle(49.35%)}
+.disc>*{width:100%;height:100%;inset:0}
+video{opacity:0}
+video.showing{opacity:1}
+.player{padding:26px 0 36px;border-top:1px solid var(--line);gap:20px}
+#play{width:50px;height:50px;display:grid;place-items:center;border-radius:50%;border:1px solid #7ac6ff80;background:#75baff12;color:#d5edff;flex:none}
+#play:hover{background:#75baff36}
+.caption{font-size:15px;white-space:nowrap}
+.caption small{display:block;font:14px/1.6 Consolas,monospace;letter-spacing:.03em}
+output{color:var(--cyan)}
+.timeline{flex:1;min-width:0;margin-left:4%}
+input{--pos:18.88%;appearance:none;cursor:pointer;display:block;width:100%;height:28px;margin:0;background:linear-gradient(to right,#68d5ff var(--pos),#384b63 var(--pos)) center / 100% 2px no-repeat}
+input::-webkit-slider-thumb{appearance:none;width:13px;height:13px;background:white;box-shadow:0 0 14px #49ccff;border:3px solid #6edafe;border-radius:50%}
+input::-moz-range-thumb{background:white;border:3px solid #6edafe;border-radius:50%}
+.times{display:flex;justify-content:space-between;font:13px Consolas,monospace}
+section{padding:105px 0;border-bottom:1px solid var(--line)}
+h2{font-size:clamp(32px,3.3vw,48px);line-height:1.32;letter-spacing:-.035em}
+.feature h2{margin:12px 0 48px}
+.show,.faq{display:grid;grid-template-columns:30% 63%;gap:7%;align-items:center}
+.modes button{display:block;width:100%;text-align:left;font-size:20px;padding:16px 22px;border-left:2px solid #1b2a40;color:var(--dim)}
+.modes button[aria-pressed=true]{color:#fff;border-color:var(--cyan);background:linear-gradient(90deg,#0d2138,transparent)}
+.modes span{display:none;font-size:16px;color:var(--dim);margin-top:9px}
+.modes button[aria-pressed=true] span{display:block}
+.modes button:hover{color:var(--cyan)}
+figure{filter:drop-shadow(0 16px 40px #0005)}
+figure img{display:block;width:100%;border-radius:12px;border:1px solid #ffffff26}
+.faq{align-items:start}
+details+details{border-top:1px solid var(--line)}
+summary{padding:18px 0;cursor:pointer;list-style:none;font-size:18px;display:flex;justify-content:space-between;gap:16px}
+summary:after{content:"+";color:var(--cyan)}
+details[open] summary:after{content:"−"}
+details p{padding-bottom:24px;overflow-wrap:anywhere}
+footer{gap:26px;flex-wrap:wrap;padding:36px 0;color:var(--dim);font-size:14px}
+footer span:first-child{color:white;font-weight:bold;margin-right:auto}
+@media(max-width:940px){nav{gap:18px}.wrap{width:90%}.hero{min-height:490px}.show,.faq{grid-template-columns:35% 61%;gap:4%}}
+@media(max-width:760px){
+header{height:68px}.brand{font-size:17px}.brand img{width:27px;height:27px;margin-right:8px}nav{display:none}.git{gap:6px;font-size:14px}
+.hero,.show,.faq{display:flex;flex-direction:column;gap:30px}.hero{text-align:center;padding:40px 0 28px}
+.eyebrow,.actions{justify-content:center}.eyebrow:before{display:none}.eyebrow{font-size:12px}
+h1{font-size:clamp(36px,9vw,55px);margin:14px 0}.intro p{margin:auto;font-size:15px}.actions{margin:21px 0 8px;gap:22px}.download{padding:11px 18px;font-size:15px}
+.planet{width:min(78vw,410px)}.player{flex-wrap:wrap;gap:10px 18px;padding:20px 0}.timeline{margin:0;flex-basis:100%}
+section{padding:62px 0}.feature h2{text-align:center;margin-bottom:30px}.modes{width:100%}.modes button{font-size:17px;padding:10px 16px}.modes span{font-size:15px}
+.faq>div,figure{width:100%}summary{font-size:16px}footer{gap:14px}footer span{width:100%}}
+@media(max-width:380px){.brand span{display:none}}
+@media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}*{transition:none!important}}
