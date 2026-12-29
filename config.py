@@ -1,6 +1,10 @@
 """配置管理模块"""
 import json
-import os
+import threading
+from storage import staged_file
+
+CONFIG_LOCK = threading.RLock()
+APP_VERSION = "1.1.0"
 from pathlib import Path
 
 APP_DIR = Path.home() / ".nasa_wallpaper"
@@ -18,7 +22,11 @@ DEFAULT_CONFIG = {
     "selected_category": "all",
     "auto_update": True,
     "update_time": "09:00",
-    "last_update": None,
+    "last_update": "",
+    "auto_start": False,
+    "watermark": True,
+    "wallpaper_source": None,  # 只有明确应用后才开始同步桌面
+    "wallpaper_options": {},
     "hd": True,
     "data_source": "apod",              # "apod" | "satellite" | "sdo"
     "satellite_id": "himawari",         # 默认卫星
@@ -129,6 +137,11 @@ def ensure_dirs():
 
 
 def load_config() -> dict:
+    with CONFIG_LOCK:
+        return _read_config()
+
+
+def _read_config() -> dict:
     ensure_dirs()
     if CONFIG_FILE.exists():
         try:
@@ -146,10 +159,23 @@ def load_config() -> dict:
     return DEFAULT_CONFIG.copy()
 
 
+def _save_json(path, obj):
+    with CONFIG_LOCK, staged_file(path) as tmp:
+        tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def save_config(config: dict):
     ensure_dirs()
-    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(config, f, indent=2, ensure_ascii=False)
+    _save_json(CONFIG_FILE, config)
+
+
+def update_config(**changes):
+    """修改指定字段，避免不同窗口/线程持有的旧配置覆盖归档选择。"""
+    with CONFIG_LOCK:
+        cfg = load_config()
+        cfg.update(changes)
+        save_config(cfg)
+        return cfg
 
 
 def get_image_cache_path(date_str: str, hd: bool = False) -> Path:
@@ -178,6 +204,4 @@ def load_metadata() -> dict:
 
 
 def save_metadata(metadata: dict):
-    path = get_metadata_path()
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(metadata, f, indent=2, ensure_ascii=False)
+    _save_json(get_metadata_path(), metadata)

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RealEarth</title>
+  <title>LivingEarth Wallpaper</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -11,9 +11,9 @@
     <!-- ===================== 标题栏 ===================== -->
     <div class="titlebar pywebview-drag-region" id="titlebar">
       <div class="brand">
-        <img class="brand-icon" src="logo.png" alt="RealEarth" draggable="false" />
+        <img class="brand-icon" src="logo.png" alt="LivingEarth" draggable="false" />
         <div class="brand-text">
-          <div class="brand-name">RealEarth</div>
+          <div class="brand-name">LivingEarth <small id="app-version"></small></div>
         </div>
       </div>
       <div class="title-controls">
@@ -112,7 +112,7 @@
                   </div>
                   <div class="po-res" id="apod-res"></div>
                 </div>
-                <div class="preview-watermark">RealEarth · APOD</div>
+                <div class="preview-watermark">LivingEarth · APOD</div>
                 <div class="preview-loading" id="apod-loading">
                   <div class="spinner"></div>
                   <div class="loading-text">加载中…</div>
@@ -184,6 +184,7 @@
                 <div class="info-row"><span>卫星</span><span id="sat-info-name">—</span></div>
                 <div class="info-row"><span>机构</span><span id="sat-info-agency">—</span></div>
                 <div class="info-row"><span>覆盖区域</span><span id="sat-info-region">—</span></div>
+                <div class="info-row"><span>尺寸</span><span id="sat-pixels"></span></div>
                 <div class="info-row"><span>更新频率</span><span>约每 10 分钟</span></div>
                 <div class="info-row"><span>颜色模式</span><span id="sat-info-color">自然色</span></div>
               </div>
@@ -200,7 +201,7 @@
                   </div>
                   <div class="po-res" id="sat-res"></div>
                 </div>
-                <div class="preview-watermark">RealEarth · SATELLITE</div>
+                <div class="preview-watermark">LivingEarth · SATELLITE</div>
                 <div class="preview-loading" id="sat-loading">
                   <div class="spinner"></div>
                   <div class="loading-text">获取卫星影像…</div>
@@ -263,7 +264,7 @@
                   </div>
                   <div class="po-res" id="sdo-res"></div>
                 </div>
-                <div class="preview-watermark">RealEarth · SDO</div>
+                <div class="preview-watermark">LivingEarth · SDO</div>
                 <div class="preview-loading" id="sdo-loading">
                   <div class="spinner"></div>
                   <div class="loading-text">获取太阳图像…</div>
@@ -377,7 +378,7 @@
                   </div>
                   <div class="po-res" id="tl-res"></div>
                 </div>
-                <div class="preview-watermark">RealEarth · TIMELAPSE</div>
+                <div class="preview-watermark">LivingEarth · TIMELAPSE</div>
                 <div class="preview-loading" id="tl-loading">
                   <div class="spinner"></div>
                   <div class="loading-text">加载帧序列…</div>
@@ -431,7 +432,7 @@
       <span class="st-divider"></span>
       <span class="st-disk" id="st-disk">磁盘占用: 0 MB</span>
       <span class="st-right">
-        <span class="st-scheduler"><span class="st-dot" id="st-dot"></span>调度器运行中</span>
+        <span class="st-scheduler"><span class="st-dot" id="st-dot"></span><span id="st-clock">正在初始化</span></span>
       </span>
     </div>
   </div>
@@ -493,7 +494,11 @@
           <div class="switch" id="set-hd" data-on="true"><span class="switch-knob"></span></div>
         </div>
         <div class="form-row toggle-row">
-          <label>开机自启动</label>
+          <label>壁纸显示来源和时间</label>
+          <div class="switch" id="set-watermark" data-on="true"><span class="switch-knob"></span></div>
+        </div>
+        <div class="form-row toggle-row">
+          <label>登录 Windows 时启动并最小化</label>
           <div class="switch" id="set-auto-start" data-on="false"><span class="switch-knob"></span></div>
         </div>
       </div>
@@ -538,7 +543,7 @@
   <div class="modal-overlay" id="close-modal">
     <div class="modal close-modal">
       <div class="close-icon">🌍</div>
-      <div class="close-title">RealEarth</div>
+      <div class="close-title">LivingEarth</div>
       <div class="close-sub">请选择关闭方式</div>
       <div class="close-btns">
         <button class="btn btn-secondary full" id="close-min">— 最小化到任务栏 —</button>

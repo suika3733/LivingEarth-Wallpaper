@@ -18,13 +18,15 @@ from pathlib import Path
 from PIL import Image
 
 from config import (
-    load_config, save_config, load_metadata, save_metadata,
+    APP_VERSION, load_config, update_config, load_metadata, save_metadata,
     IMAGE_CACHE_DIR, TIMELAPSE_DIR, EXPORT_DIR, DEFAULT_API_KEY, ALL_CATEGORY,
 )
 from nasa_api import fetch_apod_range, download_image, ApodImage
 from categorizer import categorize_image, get_category_name, get_all_category_keys
 from wallpaper import set_wallpaper, watermark_image
-from scheduler import start_scheduler, stop_scheduler, is_scheduler_running, check_and_update
+from scheduler import RefreshLoop, check_and_update
+from providers.geostationary import observation_label, observation_time, _calc_scale
+from startup import set_startup
 from providers import GEOSTATIONARY_SATELLITES, SDO_BANDS, fetch_satellite_image, fetch_sdo_image
 from archive import (
     archive_frame, set_archive_sat, list_days as tl_list_days,
@@ -38,9 +40,6 @@ from timelapse_player import TimelapsePlayer
 
 logger = logging.getLogger(__name__)
 
-SAT_REFRESH_MIN = 10
-SDO_REFRESH_MIN = 60
-APP_VERSION = "v2.0.1"
 
 # 数据源强调色 (供前端动态注入, 规范 2.1.5)
 ACCENTS = {
@@ -54,7 +53,12 @@ ACCENTS = {
 
 class RealEarthBackend:
     def __init__(self):
+        self._lock = threading.RLock()
         self.config = load_config()
+        self._clock = RefreshLoop(self._refresh, self._countdown)
+        self._requests = {"sat": 0, "sdo": 0}
+        self._frames = {}
+        self._desktop_revision = 0
         self.metadata = load_metadata()
         self.images_by_cat = {}
         self.current_cat = ALL_CATEGORY
@@ -80,30 +84,34 @@ class RealEarthBackend:
         # 自动刷新
         self.sat_auto_refresh = bool(self.config.get("satellite_auto_refresh", False))
         self.sdo_auto_refresh = bool(self.config.get("sdo_auto_refresh", False))
-        self._sat_next_refresh = None
-        self._sdo_next_refresh = None
-        self._sat_timer = None
-        self._sdo_timer = None
-
         self._window = None  # 由 Api 在窗口创建后赋值；下划线前缀避免 pywebview 递归暴露
 
         # 时间流逝：动态壁纸播放器单例（None = 未运行）
         self._tl_player = None
+        if self.config.get("timelapse_live_sat"):
+            self._save(timelapse_live_sat=None, timelapse_live_date=None)
 
         self.rebuild_category_data()
 
     # ------------------------------------------------------------------
     # 图片辅助
     # ------------------------------------------------------------------
+    def _save(self, **changes):
+        with self._lock:
+            self.config = update_config(**changes)
+
+    def _mark(self, path, **kwargs):
+        return watermark_image(path, **kwargs) if self.config.get("watermark", True) else path
+
+    def _pin(self, source, options, **extra):
+        self._desktop_revision += 1
+        self._save(wallpaper_source=source, wallpaper_options=options, **extra)
+
     def _image_to_b64(self, path, max_edge=1200):
         try:
-            img = Image.open(path)
-            w, h = img.size
-            ratio = min(1.0, max_edge / max(w, h))
-            if ratio < 1.0:
-                img = img.resize((int(w * ratio), int(h * ratio)), Image.LANCZOS)
-            if img.mode != "RGB":
-                img = img.convert("RGB")
+            with Image.open(path) as original:
+                original.thumbnail((max_edge, max_edge), Image.LANCZOS)
+                img = original.convert("RGB")
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=85)
             return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
@@ -213,7 +221,7 @@ class RealEarthBackend:
         if not self.current_image:
             return {"ok": False, "msg": "请先选择一张图片"}
         cache = self._apod_cache_path(self.current_image)
-        if not cache.exists() or True:
+        if not cache.exists():
             try:
                 p = download_image(self.current_image, hd=self.config.get("hd", True))
                 if p:
@@ -222,17 +230,22 @@ class RealEarthBackend:
                 logger.error(e)
         if not cache.exists():
             return {"ok": False, "msg": "图片尚未下载完成"}
-        style, px, py, sc = self._wp_params()
-        wp = watermark_image(
-            str(cache),
-            left_text="来源: NASA 每日天文图片 (APOD)",
-            right_text=f"拍摄: {self.current_image.date} | {self.current_image.title}",
-            output_key=f"apod_{self.current_image.date}",
-        )
-        if set_wallpaper(wp, self.current_image.date.replace("-", ""), style=style,
-                         pos_x=px, pos_y=py, scale=sc):
-            return {"ok": True, "msg": f"壁纸已更换：{self.current_image.title}"}
-        return {"ok": False, "msg": "壁纸设置失败"}
+        ok = self._apply_apod(self.current_image, cache)
+        return {"ok": ok, "msg": "壁纸已更换" if ok else "壁纸设置失败"}
+
+    def _apply_apod(self, image, path, revision=None):
+        with self._lock:
+            if revision is not None and not self._can_sync("apod", revision):
+                return False
+            style, px, py, sc = self._wp_params()
+            wp = self._mark(str(path), left_text="来源: NASA 每日天文图片 (APOD)",
+                            right_text=f"发布: {image.date} | {image.title}",
+                            output_key=f"apod_{image.date}")
+            if not set_wallpaper(wp, image.date.replace("-", ""), style=style,
+                                 pos_x=px, pos_y=py, scale=sc):
+                return False
+            self._pin("apod", {}, last_update=datetime.now().isoformat())
+            return True
 
     def fetch_apod(self, days):
         try:
@@ -260,7 +273,8 @@ class RealEarthBackend:
 
     def update_now(self):
         try:
-            result = check_and_update()
+            result = check_and_update(apply=self._apply_apod)
+            self.metadata = load_metadata()
             self.rebuild_category_data()
             return {
                 "ok": True, "updated": result,
@@ -287,26 +301,32 @@ class RealEarthBackend:
             })
         return sats
 
+    def _select(self, source, **changes):
+        with self._lock:
+            self._save(**changes)
+            for key, value in changes.items():
+                setattr(self, key, value)
+            self._requests[source] += 1
+            self._frames.pop(source, None)
+            if source == "sat":
+                self.sat_image_path = None
+            else:
+                self.sdo_image_path = None
+
     def set_satellite(self, sat_id):
-        if sat_id in GEOSTATIONARY_SATELLITES:
-            self.satellite_id = sat_id
-            self.config["satellite_id"] = sat_id
-            save_config(self.config)
+        if sat_id in GEOSTATIONARY_SATELLITES and sat_id != self.satellite_id:
+            self._select("sat", satellite_id=sat_id)
         return self.get_sat_info()
 
     def set_sat_color(self, color):
-        self.satellite_color = color
-        self.config["satellite_color"] = color
-        save_config(self.config)
+        if color in ("natural_color", "geocolor") and color != self.satellite_color:
+            self._select("sat", satellite_color=color)
+        return self.get_sat_info()
 
     def set_sat_size(self, size):
-        try:
-            size = int(size)
-        except ValueError:
-            size = 1080
-        self.satellite_size = size
-        self.config["satellite_size"] = size
-        save_config(self.config)
+        if str(size) in ("540", "1080", "2200") and int(size) != self.satellite_size:
+            self._select("sat", satellite_size=int(size))
+        return self.get_sat_info()
 
     def get_sat_info(self):
         info = GEOSTATIONARY_SATELLITES.get(self.satellite_id, {})
@@ -317,60 +337,16 @@ class RealEarthBackend:
             "region": info.get("region", "-"),
             "color": self.satellite_color,
             "size": self.satellite_size,
+            "pixels": info["size"] * 2**_calc_scale(self.satellite_id, self.satellite_size),
             "color_label": "自然色" if self.satellite_color == "natural_color" else "地球色",
         }
 
     def fetch_satellite(self):
-        sat = self.satellite_id
-        color = self.satellite_color
-        size = self.satellite_size
-        name = GEOSTATIONARY_SATELLITES.get(sat, {}).get("name", sat)
-        self.config["satellite_id"] = sat
-        self.config["satellite_color"] = color
-        self.config["satellite_size"] = size
-        save_config(self.config)
-        try:
-            path = fetch_satellite_image(satellite=sat, color=color, target_size=size)
-        except Exception as e:
-            logger.error(f"sat fetch error: {e}")
-            return {"ok": False, "msg": f"获取失败: {e}"}
-        if not path:
-            return {"ok": False, "msg": "数据暂时不可用，请稍后重试"}
-        self.sat_image_path = path
-        # 时间流逝归档（旁路动作，失败绝不阻塞主流程）
-        try:
-            archive_frame(sat, path)
-        except Exception:
-            pass
-        now = datetime.now()
-        image_b64 = self._image_to_b64(path)
-        return {
-            "ok": True, "image": image_b64,
-            "title": name,
-            "status": f"卫星影像已更新 | {name}",
-            "meta": f"{now.strftime('%Y-%m-%d %H:%M')} (UTC+8)",
-        }
+        return self._fetch("sat")
 
     def set_sat_wallpaper(self):
-        if not self.sat_image_path or not Path(self.sat_image_path).exists():
-            return {"ok": False, "msg": "请先获取卫星影像"}
-        name = GEOSTATIONARY_SATELLITES.get(self.satellite_id, {}).get("name", self.satellite_id)
-        style, px, py, sc = self._wp_params()
-        now = datetime.now()
-        wp = watermark_image(
-            self.sat_image_path,
-            left_text=f"来源: {name}",
-            right_text=f"拍摄时间: {now.strftime('%Y-%m-%d %H:%M')} (UTC+8)",
-            output_key=f"sat_{self.satellite_id}",
-        )
-        if set_wallpaper(wp, f"sat_{self.satellite_id}", style=style,
-                         pos_x=px, pos_y=py, scale=sc):
-            return {"ok": True, "msg": f"壁纸已设置 | {name} | 后台持续自动更新"}
-        return {"ok": False, "msg": "壁纸设置失败"}
+        return self._apply("sat")
 
-    # ------------------------------------------------------------------
-    # SDO 太阳观测
-    # ------------------------------------------------------------------
     def get_sdo_bands(self):
         bands = []
         for key, info in SDO_BANDS.items():
@@ -383,10 +359,8 @@ class RealEarthBackend:
         return bands
 
     def set_sdo_band(self, band):
-        if band in SDO_BANDS:
-            self.sdo_band = band
-            self.config["sdo_band"] = band
-            save_config(self.config)
+        if band in SDO_BANDS and band != self.sdo_band:
+            self._select("sdo", sdo_band=band)
         return self.get_sdo_band_info()
 
     def get_sdo_band_info(self):
@@ -398,47 +372,93 @@ class RealEarthBackend:
         }
 
     def fetch_sdo(self):
-        band = self.sdo_band
-        name = SDO_BANDS.get(band, {}).get("name", band)
-        self.config["sdo_band"] = band
-        save_config(self.config)
-        try:
-            path = fetch_sdo_image(band=band)
-        except Exception as e:
-            logger.error(f"sdo fetch error: {e}")
-            return {"ok": False, "msg": f"获取失败: {e}"}
-        if not path:
-            return {"ok": False, "msg": "NASA SDO 数据暂时不可用"}
-        self.sdo_image_path = path
-        now = datetime.now()
-        image_b64 = self._image_to_b64(path)
-        return {
-            "ok": True, "image": image_b64,
-            "title": name,
-            "status": f"太阳图像已更新 | {name}",
-            "meta": f"NASA SDO | {now.strftime('%Y-%m-%d %H:%M')}",
-        }
+        return self._fetch("sdo")
 
     def set_sdo_wallpaper(self):
-        if not self.sdo_image_path or not Path(self.sdo_image_path).exists():
-            return {"ok": False, "msg": "请先获取太阳图像"}
-        name = SDO_BANDS.get(self.sdo_band, {}).get("name", self.sdo_band)
-        style, px, py, sc = self._wp_params()
-        now = datetime.now()
-        wp = watermark_image(
-            self.sdo_image_path,
-            left_text="来源: NASA SDO 太阳观测",
-            right_text=f"波段: {name} | {now.strftime('%Y-%m-%d %H:%M')}",
-            output_key=f"sdo_{self.sdo_band}",
-        )
-        if set_wallpaper(wp, f"sdo_{self.sdo_band}", style=style,
-                         pos_x=px, pos_y=py, scale=sc):
-            return {"ok": True, "msg": f"壁纸已设置 | {name}"}
-        return {"ok": False, "msg": "壁纸设置失败"}
+        return self._apply("sdo")
 
-    # ------------------------------------------------------------------
-    # 时间流逝 (卫星影像归档 / 动态壁纸 / 回填 / 导出)
-    # ------------------------------------------------------------------
+    def _options(self, source):
+        if source == "sat":
+            return dict(satellite=self.satellite_id, color=self.satellite_color,
+                        target_size=self.satellite_size)
+        return dict(band=self.sdo_band, target_size=self.config.get("sdo_size", 2048))
+
+    def _download(self, source, options, force=False):
+        if source == "sat":
+            path = fetch_satellite_image(**options)
+            if not path:
+                return None
+            sat = options["satellite"]
+            name = GEOSTATIONARY_SATELLITES[sat]["name"]
+            stamp = observation_label(path)
+            observed = observation_time(path)
+            now = datetime.now().astimezone()
+            delay = max(0, int((now - observed).total_seconds() / 60))
+            meta = f"{stamp} · 获取 {now:%H:%M} · 延迟 {delay} 分钟"
+            archive_frame(sat, path)
+            key = f"sat_{sat}"
+        else:
+            path = fetch_sdo_image(**options, force=force)
+            if not path:
+                return None
+            band = options["band"]
+            name = "NASA SDO · " + SDO_BANDS[band]["name"]
+            stamp = datetime.fromtimestamp(Path(path).stat().st_mtime).strftime("获取 %Y-%m-%d %H:%M")
+            meta, key = stamp, f"sdo_{band}"
+        return dict(path=path, title=name, meta=meta, stamp=stamp, key=key, options=options)
+
+    def _fetch(self, source, auto=False):
+        with self._lock:
+            self._requests[source] += 1
+            request = self._requests[source]
+            options = self._options(source)
+        try:
+            frame = self._download(source, options, force=not auto)
+            if not frame:
+                return {"ok": False, "msg": "影像未更新，已保留原图，请稍后重试"}
+            preview = self._image_to_b64(frame["path"])
+            if not preview:
+                return {"ok": False, "msg": "无法读取影像"}
+            with self._lock:
+                if request != self._requests[source]:
+                    return {"ok": False, "msg": "已忽略过期请求"}
+                self._frames[source] = frame
+                if source == "sat":
+                    self.sat_image_path = frame["path"]
+                else:
+                    self.sdo_image_path = frame["path"]
+            return dict(ok=True, image=preview, title=frame["title"], meta=frame["meta"],
+                        status="已更新 · " + frame["title"])
+        except Exception:
+            logger.exception("获取失败 %s", source)
+            return {"ok": False, "msg": "获取失败，已保留原图"}
+
+    def _can_sync(self, source, revision):
+        return (revision == self._desktop_revision and not self._clock.stopped.is_set()
+                and self.config.get("wallpaper_source") == source
+                and self.config.get("auto_update") and not self.config.get("timelapse_live_sat")
+                and (source != "sat" or self.sat_auto_refresh)
+                and (source != "sdo" or self.sdo_auto_refresh))
+
+    def _apply(self, source, frame=None, revision=None):
+        with self._lock:
+            if revision is not None and not self._can_sync(source, revision):
+                return {"ok": False, "msg": "已跳过自动更新"}
+            if frame is None:
+                frame = self._frames.get(source)
+                if not frame or frame["options"] != self._options(source):
+                    return {"ok": False, "msg": "请先获取当前选项的影像"}
+            if not Path(frame["path"]).exists():
+                return {"ok": False, "msg": "请重新获取影像"}
+            style, px, py, sc = self._wp_params()
+            wp = self._mark(frame["path"], left_text="来源: " + frame["title"],
+                            right_text=frame["stamp"], output_key=frame["key"])
+            if not set_wallpaper(wp, frame["key"], style=style, pos_x=px, pos_y=py, scale=sc):
+                return {"ok": False, "msg": "壁纸设置失败"}
+            if revision is None:
+                self._pin(source, frame["options"])
+            return {"ok": True, "msg": "壁纸已设置 · " + frame["title"]}
+
     def get_timelapse_overview(self):
         """总览: 白名单 + 各卫星归档统计 + 磁盘占用 + 动态壁纸状态"""
         stats = tl_storage_stats()
@@ -471,12 +491,12 @@ class RealEarthBackend:
         return {"ok": True, "satellite": satellite, "date": date,
                 "frames": tl_list_frames(satellite, date)}
 
-    def get_timelapse_frame_image(self, satellite, date, time_code):
+    def get_timelapse_frame_image(self, satellite, date, time_code, thumb=False):
         """按需读取单帧为 data URL（前端预览播放用）"""
         p = TIMELAPSE_DIR / satellite / date / f"{time_code}.jpg"
         if not p.exists():
             return {"ok": False, "msg": "帧不存在"}
-        b64 = self._image_to_b64(str(p), max_edge=900)
+        b64 = self._image_to_b64(str(p), max_edge=180 if thumb else 900)
         if not b64:
             return {"ok": False, "msg": "帧读取失败"}
         return {"ok": True, "image": b64, "time": time_code}
@@ -534,18 +554,20 @@ class RealEarthBackend:
                 self._tl_player = TimelapsePlayer(
                     fps=int(fps or self.config.get("timelapse_fps", 10)),
                     low_fps=int(self.config.get("timelapse_low_fps", 3)),
+                    scan_interval=int(self.config.get("timelapse_scan_interval", 30)),
                 )
-            f = int(fps or self.config.get("timelapse_fps", 10))
+            date = date or datetime.now().date().isoformat()
+            if not tl_list_frames(satellite, date):
+                return {"ok": False, "msg": "该日期没有可播放的帧，请先回填"}
+            f = max(1, min(30, int(fps or self.config.get("timelapse_fps", 10))))
             state = self._tl_player.start(
-                satellite, date or datetime.date.today().isoformat(), fps=f)
+                satellite, date, fps=f)
             if not state.get("running"):
                 # 播放线程创建窗口失败（_loop 内异常被吞），如实上报
                 err = state.get("error") or "未知错误"
                 return {"ok": False, "msg": f"壁纸窗口创建失败: {err}",
                         "live": state}
-            self.config["timelapse_live_sat"] = satellite
-            self.config["timelapse_live_date"] = date
-            save_config(self.config)
+            self._save(timelapse_live_sat=satellite, timelapse_live_date=date)
             # 主窗口全屏/最大化时会完全遮住底层壁纸窗口，自动最小化让壁纸立即可见
             try:
                 if self._window is not None:
@@ -562,10 +584,8 @@ class RealEarthBackend:
             try:
                 self._tl_player.stop()
             except Exception as e:
-                logger.error(f"stop live wallpaper error: {e}")
-        self.config["timelapse_live_sat"] = None
-        self.config["timelapse_live_date"] = None
-        save_config(self.config)
+                return {"ok": False, "msg": str(e), "live": self._tl_live_state()}
+        self._save(timelapse_live_sat=None, timelapse_live_date=None)
         return {"ok": True, "live": self._tl_live_state()}
 
     def toggle_live_pause(self):
@@ -588,8 +608,8 @@ class RealEarthBackend:
         """
         try:
             set_archive_sat(satellite, True)
-        except Exception:
-            pass
+        except OSError as exc:
+            return {"ok": False, "msg": f"无法开启归档: {exc}"}
         color = color or self.satellite_color
         target_size = target_size or self.satellite_size
         tid = TaskManager.submit(backfill_fn, satellite, start, end,
@@ -622,12 +642,6 @@ class RealEarthBackend:
                       fmt="gif", fps=None, interval=1, out_path=None):
         """导出动画 (后台任务)。out_path 为保存对话框选择的路径，缺省用 EXPORT_DIR。"""
         fps = fps or self.config.get("timelapse_fps", 10)
-        if fmt == "mp4":
-            # 预检 MP4 依赖，避免任务提交后才失败
-            try:
-                import imageio_ffmpeg  # noqa: F401
-            except ImportError:
-                return {"ok": False, "msg": "MP4 导出需要 imageio-ffmpeg，请改用 GIF 导出"}
         tid = TaskManager.submit(export_fn, satellite, start, end,
                                  fmt=fmt, fps=int(fps), interval=int(interval),
                                  out_path=out_path)
@@ -644,153 +658,67 @@ class RealEarthBackend:
     # 自动刷新 (倒计时经 evaluate_js 推送前端)
     # ------------------------------------------------------------------
     def resume_auto_refresh(self):
-        if self.sat_auto_refresh and self._window:
-            self._start_sat_timer()
-        if self.sdo_auto_refresh and self._window:
-            self._start_sdo_timer()
+        if self._window:
+            self._clock.configure("sat", self.config.get("satellite_refresh_interval", 10) * 60,
+                                  self.sat_auto_refresh)
+            self._clock.configure("sdo", self.config.get("sdo_refresh_interval", 60) * 60,
+                                  self.sdo_auto_refresh)
+            self._clock.configure("apod", 300, True)
+            self._clock.start()
+
+    def _countdown(self, source, remaining):
+        minutes, seconds = divmod(remaining, 60)
+        self._eval_js(f"window.updateCountdown('{source}', '{minutes:02d}:{seconds:02d}')")
 
     def toggle_sat_auto_refresh(self):
         self.sat_auto_refresh = not self.sat_auto_refresh
-        self.config["satellite_auto_refresh"] = self.sat_auto_refresh
-        save_config(self.config)
-        if self.sat_auto_refresh:
-            self._start_sat_timer()
-        else:
-            self._stop_sat_timer()
+        self._save(satellite_auto_refresh=self.sat_auto_refresh)
+        self.resume_auto_refresh()
         return {"on": self.sat_auto_refresh}
-
-    def _start_sat_timer(self):
-        self._stop_sat_timer()
-        self._sat_next_refresh = datetime.now() + timedelta(minutes=SAT_REFRESH_MIN)
-        self._sat_timer = threading.Timer(1.0, self._sat_countdown_loop)
-        self._sat_timer.daemon = True
-        self._sat_timer.start()
-
-    def _stop_sat_timer(self):
-        if self._sat_timer:
-            self._sat_timer.cancel()
-            self._sat_timer = None
-        self._sat_next_refresh = None
-
-    def _sat_countdown_loop(self):
-        if not self.sat_auto_refresh or not self._window:
-            return
-        try:
-            now = datetime.now()
-            if self._sat_next_refresh and (self._sat_next_refresh - now).total_seconds() <= 0:
-                self._sat_next_refresh = now + timedelta(minutes=SAT_REFRESH_MIN)
-                self._eval_js("window.onSatRefreshing(true)")
-                threading.Thread(target=self._do_sat_auto_refresh, daemon=True).start()
-            else:
-                rem = max(0, (self._sat_next_refresh - now).total_seconds())
-                m, s = int(rem // 60), int(rem % 60)
-                self._eval_js(f"window.updateCountdown('sat', '{m:02d}:{s:02d}')")
-        except Exception as e:
-            logger.error(f"sat countdown error: {e}")
-        self._sat_timer = threading.Timer(1.0, self._sat_countdown_loop)
-        self._sat_timer.daemon = True
-        self._sat_timer.start()
-
-    def _do_sat_auto_refresh(self):
-        sat = self.satellite_id
-        color = self.satellite_color
-        size = self.satellite_size
-        try:
-            path = fetch_satellite_image(satellite=sat, color=color, target_size=size)
-        except Exception as e:
-            logger.error(f"sat auto refresh error: {e}")
-            return
-        if not path:
-            return
-        self.sat_image_path = path
-        # 时间流逝归档（旁路动作）
-        try:
-            archive_frame(sat, path)
-        except Exception:
-            pass
-        now = datetime.now()
-        name = GEOSTATIONARY_SATELLITES.get(sat, {}).get("name", sat)
-        b64 = self._image_to_b64(path)
-        self._eval_js("window.onSatRefreshing(false)")
-        self._eval_js("window.onSatRefreshed(" + json.dumps({"image": b64, "title": name}) + ")")
-        if self.current_source == "satellite":
-            style, px, py, sc = self._wp_params()
-            wp = watermark_image(path, left_text=f"来源: {name}",
-                                 right_text=f"拍摄时间: {now.strftime('%Y-%m-%d %H:%M')} (UTC+8)",
-                                 output_key=f"sat_{sat}")
-            set_wallpaper(wp, f"sat_{sat}", style=style, pos_x=px, pos_y=py, scale=sc)
-            self._eval_js("window.onStatus('🛰 自动刷新 | " +
-                          now.strftime("%H:%M") + " | 壁纸同步更新', true)")
 
     def toggle_sdo_auto_refresh(self):
         self.sdo_auto_refresh = not self.sdo_auto_refresh
-        self.config["sdo_auto_refresh"] = self.sdo_auto_refresh
-        save_config(self.config)
-        if self.sdo_auto_refresh:
-            self._start_sdo_timer()
-        else:
-            self._stop_sdo_timer()
+        self._save(sdo_auto_refresh=self.sdo_auto_refresh)
+        self.resume_auto_refresh()
         return {"on": self.sdo_auto_refresh}
 
-    def _start_sdo_timer(self):
-        self._stop_sdo_timer()
-        self._sdo_next_refresh = datetime.now() + timedelta(minutes=SDO_REFRESH_MIN)
-        self._sdo_timer = threading.Timer(1.0, self._sdo_countdown_loop)
-        self._sdo_timer.daemon = True
-        self._sdo_timer.start()
-
-    def _stop_sdo_timer(self):
-        if self._sdo_timer:
-            self._sdo_timer.cancel()
-            self._sdo_timer = None
-        self._sdo_next_refresh = None
-
-    def _sdo_countdown_loop(self):
-        if not self.sdo_auto_refresh or not self._window:
-            return
-        try:
-            now = datetime.now()
-            if self._sdo_next_refresh and (self._sdo_next_refresh - now).total_seconds() <= 0:
-                self._sdo_next_refresh = now + timedelta(minutes=SDO_REFRESH_MIN)
-                self._eval_js("window.onSdoRefreshing(true)")
-                threading.Thread(target=self._do_sdo_auto_refresh, daemon=True).start()
+    def _refresh(self, source):
+        with self._lock:
+            revision = self._desktop_revision
+            sync = self._can_sync(source, revision)
+            pinned = self.config.get("wallpaper_options", {}).copy()
+            if source == "apod":
+                now = datetime.now()
+                due = (now.strftime("%H:%M") >= self.config.get("update_time", "09:00")
+                       and not (self.config.get("last_update") or "").startswith(now.date().isoformat()))
             else:
-                rem = max(0, (self._sdo_next_refresh - now).total_seconds())
-                m, s = int(rem // 60), int(rem % 60)
-                self._eval_js(f"window.updateCountdown('sdo', '{m:02d}:{s:02d}')")
-        except Exception as e:
-            logger.error(f"sdo countdown error: {e}")
-        self._sdo_timer = threading.Timer(1.0, self._sdo_countdown_loop)
-        self._sdo_timer.daemon = True
-        self._sdo_timer.start()
+                options = self._options(source)
+        if source == "apod":
+            if sync and due:
+                check_and_update(apply=lambda image, path: self._apply_apod(image, path, revision))
+            return
 
-    def _do_sdo_auto_refresh(self):
-        band = self.sdo_band
+        label = "Sat" if source == "sat" else "Sdo"
+        self._eval_js(f"window.on{label}Refreshing(true)")
         try:
-            path = fetch_sdo_image(band=band)
-        except Exception as e:
-            logger.error(f"sdo auto refresh error: {e}")
-            return
-        if not path:
-            return
-        self.sdo_image_path = path
-        now = datetime.now()
-        name = SDO_BANDS.get(band, {}).get("name", band)
-        b64 = self._image_to_b64(path)
-        self._eval_js("window.onSdoRefreshing(false)")
-        self._eval_js("window.onSdoRefreshed(" + json.dumps({"image": b64, "title": name}) + ")")
-        if self.current_source == "sdo":
-            style, px, py, sc = self._wp_params()
-            wp = watermark_image(path, left_text="来源: NASA SDO 太阳观测",
-                                 right_text=f"波段: {name} | {now.strftime('%Y-%m-%d %H:%M')}",
-                                 output_key=f"sdo_{band}")
-            set_wallpaper(wp, f"sdo_{band}", style=style, pos_x=px, pos_y=py, scale=sc)
-            self._eval_js("window.onStatus('☀ SDO 自动刷新 | " +
-                          now.strftime("%H:%M") + " | 壁纸同步更新', true)")
+            result = self._fetch(source, auto=True)
+            if result["ok"]:
+                self._eval_js(f"window.on{label}Refreshed(" + json.dumps(result) + ")")
+            else:
+                self._eval_js("window.onStatus(" + json.dumps(result["msg"]) + ",false)")
+            if sync and pinned:
+                if pinned != options:
+                    frame = self._download(source, pinned)
+                else:
+                    with self._lock:
+                        frame = self._frames.get(source) if result["ok"] else None
+                if frame and frame["options"] == pinned:
+                    status = self._apply(source, frame, revision)
+                    self._eval_js("window.onStatus(" + json.dumps(status["msg"]) + "," +
+                                  json.dumps(status["ok"]) + ")")
+        finally:
+            self._eval_js(f"window.on{label}Refreshing(false)")
 
-    # ------------------------------------------------------------------
-    # 设置 / 状态
-    # ------------------------------------------------------------------
     def _wp_params(self):
         """获取壁纸设置参数元组 (style, pos_x, pos_y, scale)"""
         return (
@@ -810,25 +738,28 @@ class RealEarthBackend:
             "auto_update": self.config.get("auto_update", True),
             "hd": self.config.get("hd", True),
             "auto_start": self.config.get("auto_start", False),
+            "watermark": self.config.get("watermark", True),
         }
 
     def save_settings(self, s):
-        self.config["api_key"] = (s.get("api_key") or DEFAULT_API_KEY).strip() or DEFAULT_API_KEY
-        self.config["wallpaper_style"] = s.get("wallpaper_style", "fill")
-        self.config["wallpaper_pos_x"] = int(s.get("wallpaper_pos_x", 50))
-        self.config["wallpaper_pos_y"] = int(s.get("wallpaper_pos_y", 50))
-        self.config["wallpaper_scale"] = int(s.get("wallpaper_scale", 50))
-        self.config["auto_update"] = bool(s.get("auto_update", True))
-        self.config["hd"] = bool(s.get("hd", True))
-        self.config["auto_start"] = bool(s.get("auto_start", False))
-        save_config(self.config)
-        return {"ok": True}
+        changes = self.get_settings()
+        changes.update({key: s[key] for key in changes if key in s})
+        changes["api_key"] = (changes["api_key"] or "").strip() or DEFAULT_API_KEY
+        for key in ("wallpaper_pos_x", "wallpaper_pos_y", "wallpaper_scale"):
+            changes[key] = max(0, min(100, int(changes[key])))
+        try:
+            if "auto_start" in s and (s["auto_start"] or self.config.get("auto_start")):
+                set_startup(bool(changes["auto_start"]))
+            self._save(**changes)
+            return {"ok": True}
+        except OSError as exc:
+            return {"ok": False, "msg": f"设置保存失败: {exc}"}
 
     def get_status(self):
         n = len(self.metadata.get("images", {}))
         disk = 0
         try:
-            for f in IMAGE_CACHE_DIR.glob("*"):
+            for f in IMAGE_CACHE_DIR.rglob("*"):
                 if f.is_file():
                     disk += f.stat().st_size
         except Exception:
@@ -836,7 +767,8 @@ class RealEarthBackend:
         return {
             "cache_count": n,
             "disk_mb": round(disk / (1024 * 1024), 1),
-            "scheduler_running": is_scheduler_running(),
+            "scheduler_running": self._clock.running,
+            "sync": self.config.get("wallpaper_source") if self.config.get("auto_update") else None,
             "status_text": self._status_text(self.current_source),
         }
 
@@ -905,14 +837,9 @@ class RealEarthBackend:
 
     def quit_app(self):
         self._ui_log("backend quit_app called")
-        self._stop_sat_timer()
-        self._stop_sdo_timer()
+        self._clock.stop()
         try:
             self.stop_live_wallpaper()
-        except Exception:
-            pass
-        try:
-            stop_scheduler()
         except Exception:
             pass
         if self._window:

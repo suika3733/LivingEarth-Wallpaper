@@ -15,7 +15,8 @@ import re
 import shutil
 from pathlib import Path
 
-from config import TIMELAPSE_DIR, load_config, save_config
+from config import TIMELAPSE_DIR, load_config, save_config, CONFIG_LOCK
+from storage import staged_file
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,11 @@ def get_archive_sats() -> list:
 
 
 def set_archive_sat(satellite: str, on: bool) -> dict:
+    with CONFIG_LOCK:
+        return _change_archive_sat(satellite, on)
+
+
+def _change_archive_sat(satellite, on):
     cfg = load_config()
     sats = list(cfg.get("timelapse_archive_sats", []))
     if on and satellite not in sats:
@@ -116,7 +122,15 @@ def archive_frame(satellite: str, image_path, time_code=None) -> dict:
         if dst.exists():
             return {"ok": True, "path": str(dst), "is_new": False,
                     "sat": satellite, "date": date, "time": local_time}
-        shutil.copy2(src, dst)
+        try:
+            # 缓存文件通过原子替换更新，因此硬链接仍可保留原帧。
+            dst.hardlink_to(src)
+        except FileExistsError:
+            return {"ok": True, "path": str(dst), "is_new": False,
+                    "sat": satellite, "date": date, "time": local_time}
+        except OSError:
+            with staged_file(dst) as tmp:
+                shutil.copy2(src, tmp)
         return {"ok": True, "path": str(dst), "is_new": True,
                 "sat": satellite, "date": date, "time": local_time}
     except Exception as e:

@@ -17,6 +17,8 @@ from pathlib import Path
 # 保证从项目根目录导入模块
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from unittest.mock import patch
+import config
 import archive
 import export
 from tasks import TaskManager
@@ -35,25 +37,28 @@ def make_jpg(path: Path, color=(30, 60, 120), size=(64, 48)):
     Image.new("RGB", size, color).save(path, "JPEG")
 
 
-class ArchiveTest(unittest.TestCase):
+class ConfigTest(unittest.TestCase):
     def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        paths = patch.multiple(config, APP_DIR=root, CONFIG_FILE=root / "config.json",
+                               IMAGE_CACHE_DIR=root / "cache", WALLPAPER_DIR=root / "wp",
+                               TIMELAPSE_DIR=root / "tl", EXPORT_DIR=root / "exports")
+        paths.start()
+        self.addCleanup(paths.stop)
+
+
+class ArchiveTest(ConfigTest):
+    def setUp(self):
+        super().setUp()
         self._tmp = Path(tempfile.mkdtemp(prefix="tl_archive_"))
         # 重定向归档目录到临时目录, 不污染真实 ~/.nasa_wallpaper
         self._old_dir = archive.TIMELAPSE_DIR
         archive.TIMELAPSE_DIR = self._tmp
-        # 备份真实白名单, 测试期间清空
-        self._orig_sats = set(archive.get_archive_sats())
-        for s in list(self._orig_sats):
-            archive.set_archive_sat(s, False)
 
     def tearDown(self):
         archive.TIMELAPSE_DIR = self._old_dir
-        # 恢复真实白名单
-        current = set(archive.get_archive_sats())
-        for s in self._orig_sats - current:
-            archive.set_archive_sat(s, True)
-        for s in current - self._orig_sats:
-            archive.set_archive_sat(s, False)
         shutil.rmtree(self._tmp, ignore_errors=True)
 
     def _src(self, name="himawari_natural_color_3_20260820060000.jpg"):
@@ -141,7 +146,11 @@ class TaskManagerTest(unittest.TestCase):
 
         tid = TaskManager.submit(fake)
         self.assertTrue(done.wait(5))
-        p = TaskManager.progress(tid)
+        for _ in range(100):
+            p = TaskManager.progress(tid)
+            if not p["running"]:
+                break
+            time.sleep(0.01)
         self.assertTrue(p["found"])
         self.assertEqual(p["status"], "done")
         self.assertEqual(p["pct"], 100)
@@ -158,23 +167,23 @@ class TaskManagerTest(unittest.TestCase):
         tid = TaskManager.submit(fake)
         self.assertTrue(go.wait(5))
         TaskManager.cancel(tid)
-        # 等待 canceling 状态落地
+        # 等待真正的终态
         for _ in range(100):
-            if TaskManager.progress(tid)["status"] == "canceling":
+            if TaskManager.progress(tid)["status"] == "canceled":
                 break
             time.sleep(0.02)
         p = TaskManager.progress(tid)
-        self.assertEqual(p["status"], "canceling")
+        self.assertEqual(p["status"], "canceled")
 
 
-class ExportTest(unittest.TestCase):
+class ExportTest(ConfigTest):
     def setUp(self):
+        super().setUp()
         self._tmp = Path(tempfile.mkdtemp(prefix="tl_export_"))
         self._old_dir = export.EXPORT_DIR
         export.EXPORT_DIR = self._tmp
         self._old_tl = archive.TIMELAPSE_DIR
         archive.TIMELAPSE_DIR = self._tmp / "timelapse"
-        self._orig_sats = set(archive.get_archive_sats())
         archive.set_archive_sat(SAT, True)
         # 帧用不同颜色, 避免 Pillow 保存 GIF 时合并相同帧
         make_jpg(archive.TIMELAPSE_DIR / SAT / DATE / f"{TC1}.jpg", color=(30, 60, 120))
@@ -183,11 +192,6 @@ class ExportTest(unittest.TestCase):
     def tearDown(self):
         export.EXPORT_DIR = self._old_dir
         archive.TIMELAPSE_DIR = self._old_tl
-        current = set(archive.get_archive_sats())
-        for s in self._orig_sats - current:
-            archive.set_archive_sat(s, True)
-        for s in current - self._orig_sats:
-            archive.set_archive_sat(s, False)
         shutil.rmtree(self._tmp, ignore_errors=True)
 
     def test_gif_export(self):
@@ -227,7 +231,7 @@ class FrameSourceTest(unittest.TestCase):
             self.assertEqual(fs.list(), ["20260820060000.jpg", "20260820061000.jpg"])
             archive.TIMELAPSE_DIR = old
         finally:
-            archive.TIMELAPSE_DIR = tmp.parent
+            archive.TIMELAPSE_DIR = old
             shutil.rmtree(tmp, ignore_errors=True)
 
 

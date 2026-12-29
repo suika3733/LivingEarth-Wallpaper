@@ -6,6 +6,8 @@
 
 import bisect
 import logging
+import time
+from storage import staged_file
 from pathlib import Path
 
 from PIL import Image
@@ -31,7 +33,7 @@ SDO_CACHE_DIR = IMAGE_CACHE_DIR / "sdo"
 
 def _pick_resolution(target: int) -> int:
     """选择不小于 target 的最小可用分辨率"""
-    return SDO_RESOLUTIONS[bisect.bisect_left(SDO_RESOLUTIONS, target)]
+    return SDO_RESOLUTIONS[min(bisect.bisect_left(SDO_RESOLUTIONS, target), len(SDO_RESOLUTIONS) - 1)]
 
 
 def fetch_sdo_image(
@@ -58,7 +60,7 @@ def fetch_sdo_image(
     SDO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_path = SDO_CACHE_DIR / f"sdo_{band}_{resolution}.jpg"
 
-    if not force and cache_path.exists():
+    if not force and cache_path.is_file() and 0 <= time.time() - cache_path.stat().st_mtime < 900:
         logger.info(f"Using cached SDO: {cache_path}")
         return str(cache_path)
 
@@ -68,9 +70,8 @@ def fetch_sdo_image(
     try:
         resp = requests.get(url, timeout=30)
         resp.raise_for_status()
-        img = Image.open(BytesIO(resp.content))
-        img.save(str(cache_path), "JPEG", quality=94)
-        logger.info(f"SDO saved: {cache_path} ({img.width}x{img.height})")
+        with Image.open(BytesIO(resp.content)) as img, staged_file(cache_path) as tmp:
+            img.convert("RGB").save(tmp, "JPEG", quality=94)
         return str(cache_path)
     except Exception as e:
         logger.error(f"SDO download failed: {e}")

@@ -314,10 +314,12 @@ def set_wallpaper(image_path: str, date_str: str = None, style: str = "fill",
 
         # 再设置壁纸图片
         abs_path = str(image_path)
-        ctypes.windll.user32.SystemParametersInfoW(
+        ok = ctypes.windll.user32.SystemParametersInfoW(
             SPI_SETDESKWALLPAPER, 0, abs_path,
             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
         )
+        if not ok:
+            return False
         logger.info(f"Wallpaper set (style={style}, pos={pos_x},{pos_y}, scale={scale}): {abs_path}")
         return True
     except Exception as e:

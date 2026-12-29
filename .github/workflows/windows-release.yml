@@ -1,0 +1,103 @@
+name: Windows release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - RELEASE_NOTES.md
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Validate version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = python -c "from config import APP_VERSION; print('v' + APP_VERSION)"
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          if ((Get-Content RELEASE_NOTES.md -First 1) -ne "## LivingEarth Wallpaper $tag") {
+            throw 'Release notes and version do not match'
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+      - name: Install and test
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements.txt pyinstaller
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --check web/app.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -v
+      - name: Build and verify standalone EXE
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --log-level WARN "LivingEarth Wallpaper.spec"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = (Resolve-Path dist/LivingEarth-Wallpaper.exe).Path
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          $test = Start-Process -FilePath $exe -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+          if ($test.ExitCode -ne 0) {
+            if (Test-Path dist/error.log) { Get-Content dist/error.log }
+            throw "Self-test failed ($($test.ExitCode))"
+          }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  LivingEarth-Wallpaper.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+          Copy-Item RELEASE_NOTES.md dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-x64
+          path: |
+            dist/LivingEarth-Wallpaper.exe
+            dist/SHA256SUMS.txt
+            dist/RELEASE_NOTES.md
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-x64
+      - name: Publish tested files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          test "$current" = "$GITHUB_SHA"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists; refusing to replace it"
+            exit 1
+          fi
+          gh release create "$TAG" LivingEarth-Wallpaper.exe SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "LivingEarth Wallpaper $TAG" --notes-file RELEASE_NOTES.md --latest
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets

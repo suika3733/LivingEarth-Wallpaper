@@ -1,0 +1,237 @@
+"""离线回归测试：使用临时目录、模拟网络和虚拟桌面后端。"""
+import io
+import os
+import tempfile
+import threading
+import time
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from PIL import Image
+
+import archive
+import backend
+import backfill
+import config
+import export
+import main
+import timelapse_player as tl
+from providers import geostationary as geo, sdo
+from scheduler import RefreshLoop
+
+
+class Fixes(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = root = Path(temp.name)
+        images, frames = root / "cache", root / "frames"
+        for p in (
+            patch.multiple(config, APP_DIR=root, CONFIG_FILE=root / "cfg.json",
+                           TIMELAPSE_DIR=frames, EXPORT_DIR=root / "out",
+                           IMAGE_CACHE_DIR=images, WALLPAPER_DIR=root / "wp"),
+            patch.object(archive, "TIMELAPSE_DIR", frames),
+            patch.object(backend, "TIMELAPSE_DIR", frames),
+            patch.object(backend, "IMAGE_CACHE_DIR", images),
+            patch.object(backfill, "TIMELAPSE_DIR", frames),
+            patch.object(geo, "SATELLITE_CACHE_DIR", images / "satellite"),
+            patch.object(sdo, "SDO_CACHE_DIR", images / "sdo"),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+        self.frame = root / "himawari_natural_color_1_20260824064000.jpg"
+        Image.new("RGB", (256, 256), "white").save(self.frame)
+
+    def test_config_survives_stale_backend_and_concurrent_saves(self):
+        api = main.Api()
+        api.set_archive_sat("himawari", True)
+        api.set_sat_size(2200)
+        workers = [threading.Thread(target=config.update_config, kwargs={f"k{i}": i})
+                   for i in range(8)]
+        for t in workers:
+            t.start()
+        for t in workers:
+            t.join()
+        cfg = config.load_config()
+        self.assertEqual(archive.get_archive_sats(), ["himawari"])
+        self.assertEqual(cfg["satellite_size"], 2200)
+        self.assertEqual([cfg[f"k{i}"] for i in range(8)], list(range(8)))
+
+    def test_failed_write_preserves_config(self):
+        config.update_config(satellite_size=540)
+        with patch("storage.os.replace", side_effect=OSError("full")):
+            with self.assertRaises(OSError):
+                config.update_config(satellite_size=2200)
+        self.assertEqual(config.load_config()["satellite_size"], 540)
+
+    @patch("providers.geostationary.time.sleep")
+    def test_missing_tiles_never_cached_or_overwritten(self, sleep):
+        def tile(url):
+            if "001_001" in url:
+                raise OSError("timeout")
+            return Image.new("RGB", (688, 688), "white")
+        with patch.object(geo, "_download_tile", side_effect=tile) as get:
+            self.assertIsNone(geo.fetch_satellite_image(time_code=20260824064000))
+            self.assertEqual(get.call_count, 7)
+            self.assertFalse(list(geo.SATELLITE_CACHE_DIR.rglob("*.jpg")))
+        with patch.object(geo, "_download_tile", side_effect=lambda u: tile("ok")):
+            p = geo.fetch_satellite_image(time_code=20260824064000)
+        self.assertTrue(Path(p).is_file())
+        original = Path(p).read_bytes()
+        with patch.object(geo, "_download_tile", side_effect=tile):
+            self.assertIsNone(geo.fetch_satellite_image(time_code=20260824064000, force=True))
+        self.assertEqual(Path(p).read_bytes(), original)
+
+    def test_source_time_and_selection_invalidation(self):
+        app = backend.RealEarthBackend()
+        with patch.object(backend, "fetch_satellite_image", return_value=str(self.frame)), \
+             patch.object(backend, "set_wallpaper", return_value=True) as wallpaper, \
+             patch.object(backend, "watermark_image", return_value=str(self.frame)) as watermark:
+            result = app.fetch_satellite()
+            expected = datetime(2026, 8, 24, 6, 40, tzinfo=timezone.utc).astimezone()
+            self.assertIn(expected.strftime("%Y-%m-%d %H:%M"), result["meta"])
+            self.assertTrue(app.set_sat_wallpaper()["ok"])
+            self.assertIn(expected.strftime("%H:%M"), watermark.call_args.kwargs["right_text"])
+            for change, value in [(app.set_satellite, "gk2a"), (app.set_sat_size, 540),
+                                  (app.set_sat_color, "geocolor")]:
+                app.fetch_satellite()
+                change(value)
+                self.assertFalse(app.set_sat_wallpaper()["ok"])
+            wallpaper.assert_called_once()
+
+    def test_late_download_ignored(self):
+        app = backend.RealEarthBackend()
+        def change(**kw):
+            app.set_satellite("gk2a")
+            return str(self.frame)
+        with patch.object(backend, "fetch_satellite_image", side_effect=change):
+            self.assertFalse(app.fetch_satellite()["ok"])
+            self.assertFalse(app.set_sat_wallpaper()["ok"])
+
+    def test_pinned_source_global_switch_and_restart(self):
+        app = backend.RealEarthBackend()
+        with patch.object(backend, "fetch_satellite_image", return_value=str(self.frame)) as get, \
+             patch.object(backend, "set_wallpaper", return_value=True) as wp, \
+             patch.object(backend, "watermark_image", return_value=str(self.frame)):
+            app.set_source("satellite")
+            app._refresh("sat")
+            wp.assert_not_called()
+            app.set_sat_wallpaper()
+            app.set_satellite("gk2a")
+            app = backend.RealEarthBackend()
+            app.set_source("apod")
+            app._refresh("sat")
+            self.assertEqual(wp.call_count, 2)
+            self.assertEqual(get.call_args.kwargs["satellite"], "himawari")
+            app.save_settings({"auto_update": False})
+            app._refresh("sat")
+            self.assertEqual(wp.call_count, 2)
+            app.save_settings({"auto_update": True})
+            app.toggle_sat_auto_refresh()
+            app._refresh("sat")
+            self.assertEqual(wp.call_count, 2)
+
+    def test_manual_sdo_cache_expiry_and_failure(self):
+        app = backend.RealEarthBackend()
+        resp = Mock(content=self.frame.read_bytes())
+        with patch.object(sdo.requests, "get", return_value=resp) as get:
+            self.assertTrue(app.fetch_sdo()["ok"])
+            self.assertTrue(app.fetch_sdo()["ok"])
+            app._refresh("sdo")
+            self.assertEqual(get.call_count, 2)
+            p = Path(app.sdo_image_path)
+            os.utime(p, (0, 0))
+            app._refresh("sdo")
+            self.assertEqual(get.call_count, 3)
+            get.side_effect = OSError()
+            before = p.read_bytes()
+            self.assertFalse(app.fetch_sdo()["ok"])
+            self.assertEqual(p.read_bytes(), before)
+
+    def test_refresh_finishes_after_error(self):
+        app = backend.RealEarthBackend()
+        app._window = Mock()
+        with patch.object(backend, "fetch_satellite_image", return_value=None):
+            app._refresh("sat")
+        app._window.evaluate_js.assert_called_with("window.onSatRefreshing(false)")
+
+    def test_backfill_local_day(self):
+        start = datetime(2026, 8, 23, tzinfo=timezone.utc)
+        codes = [int((start + timedelta(minutes=i * 10)).strftime("%Y%m%d%H%M%S"))
+                 for i in range(432)]
+        task = {"cancel": False}
+        with patch.object(backfill, "_load_remote_times", return_value=codes + codes) as times, \
+             patch.object(backfill, "fetch_satellite_image", return_value=str(self.frame)) as get, \
+             patch.object(backfill, "archive_frame", return_value={"ok": True, "is_new": True}), \
+             patch.object(backfill.time, "sleep"):
+            backfill.backfill("himawari", "2026-08-24", "2026-08-24", task=task)
+        times.assert_called_once()
+        self.assertEqual(task["total"], 144)
+        self.assertEqual(get.call_count, 144)
+        for call in get.call_args_list:
+            self.assertEqual(archive.utc_to_local(call.kwargs["time_code"])[0], "2026-08-24")
+
+    def test_no_false_success_on_archive_failure(self):
+        code = 20260824064000
+        day = archive.utc_to_local(code)[0]
+        with patch.object(backfill, "_load_remote_times", return_value=[code]), \
+             patch.object(backfill, "fetch_satellite_image", return_value=str(self.frame)), \
+             patch.object(backfill, "archive_frame", return_value={"ok": False}):
+            with self.assertRaisesRegex(RuntimeError, "新增 0 / 已有 0 / 失败 1"):
+                backfill.backfill("himawari", day, day)
+
+    def test_player_geometry_and_memory(self):
+        p = tl.TimelapsePlayer(cache_mb=1)
+        p._source = SimpleNamespace(dir=self.root)
+        p._backend = SimpleNamespace(_w=800, _h=450)
+        im = p._load_frame(self.frame.name)
+        self.assertEqual(im.convert("L").getbbox(), (175, 0, 625, 450))
+        self.assertFalse(p._cache)
+
+    def test_stop_paused_and_scan_interval(self):
+        fake = Mock(_w=320, _h=180)
+        player = tl.TimelapsePlayer(fps=30, low_fps=30)
+        with patch.object(tl, "Win32Backend", return_value=fake), \
+             patch.object(tl.FrameSource, "list", return_value=[self.frame.name]) as scan, \
+             patch.object(player, "_load_frame", return_value=None):
+            player.start("himawari")
+            thread = player._thread
+            time.sleep(.15)
+            player.pause()
+            time.sleep(.08)
+            player.stop()
+            self.assertFalse(thread.is_alive())
+            self.assertGreaterEqual(fake.show.call_count, 2)
+            self.assertEqual(scan.call_count, 1)
+            fake.close.assert_called_once()
+
+    def test_clock_singleton(self):
+        clock = RefreshLoop(Mock(), Mock())
+        clock.start()
+        first = clock.thread
+        clock.start()
+        self.assertIs(first, clock.thread)
+        clock.stop()
+        first.join(1)
+        self.assertFalse(clock.running)
+
+    def test_autostart_error_reported(self):
+        app = backend.RealEarthBackend()
+        with patch.object(backend, "set_startup", side_effect=OSError("denied")):
+            self.assertFalse(app.save_settings({"auto_start": True})["ok"])
+        self.assertFalse(config.load_config()["auto_start"])
+
+    def test_media_export(self):
+        self.assertEqual(main.smoke_test(), config.APP_VERSION)
+
+    def test_canceled_export_preserves_previous_file(self):
+        out = self.root / "test.mp4"
+        out.write_bytes(b"before")
+        with patch.object(export, "_collect_frames", return_value=[str(self.frame)]):
+            with self.assertRaisesRegex(RuntimeError, "已取消"):
+                export.export_timelapse("sat", "a", "b", fmt="mp4", out_path=out,
+                                        task={"cancel": True})
+        self.assertEqual(out.read_bytes(), b"before")

@@ -1,5 +1,9 @@
 # LivingEarth Wallpaper
 
+[下载最新 Windows 版](https://github.com/suika3733/LivingEarth-Wallpaper/releases/latest) · [更新说明](RELEASE_NOTES.md)
+
+首次升级到 v1.1.0 后请点一次「设为壁纸」指定后台同步来源。切换页面不会改变桌面来源。全局「自动更新壁纸」控制桌面写入，卫星和太阳页面的「自动刷新」分别控制该来源的预览刷新和自动同步。仅查看影像不会自动替换桌面。
+
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -42,11 +46,11 @@
 ### ⏱ 时间流逝 / 动态壁纸
 - 卫星影像自动归档与回填，按日期回放（GK2A 单日可达 80+ 帧）
 - **动态壁纸**：嵌入桌面 WorkerW 层，桌面图标正常可见、不被遮挡
-- 支持 GIF / MP4 导出，帧率与播放速度可调
+- 支持 GIF / MP4 导出，预览 4 FPS，默认导出 10 FPS
 
 ### 🖼 壁纸设置
 - 支持多种壁纸样式：居中、平铺、拉伸、适应、填充
-- 壁纸右上角自动标注来源和拍摄时间
+- 可选水印显示来源和时间。卫星使用观测时间，SDO 显示获取时间，APOD 显示发布日期
 - Windows 注册表控制壁纸样式
 
 ### ⚡ 后台运行
@@ -57,7 +61,7 @@
 
 - **操作系统**: Windows 10/11
 - **Python**: 3.10+
-- **依赖**: `requests`, `Pillow (PIL)`, `pywebview`（详见 `requirements.txt`）
+- **依赖**: `requests`, `Pillow (PIL)`, `pywebview`、`imageio-ffmpeg`（详见 `requirements.txt`）
 
 ## 安装 & 运行
 
@@ -85,7 +89,7 @@ pyinstaller "LivingEarth Wallpaper.spec"
 
 从 [Releases](https://github.com/suika3733/LivingEarth-Wallpaper/releases) 页面下载 `LivingEarth-Wallpaper.exe`，双击运行，无需安装。
 
-> 首次启动会自动获取近 10 天的 NASA APOD 图片到本地缓存。
+> 首次启动会自动获取近期 NASA APOD 元数据，图片按需下载。
 
 ## 项目结构
 
@@ -120,6 +124,20 @@ pyinstaller "LivingEarth Wallpaper.spec"
 | `cache/sdo/` | SDO 太阳图像缓存 |
 | `wallpaper/` | 当前壁纸副本 |
 | `watermarked/` | 带水印壁纸 |
+
+## 验证与发布
+
+在 Windows 的项目目录执行以下检查。自检不会设置壁纸或启动桌面窗口。
+
+~~~powershell
+python -m unittest discover -s tests -v
+node --check web/app.js
+python -m PyInstaller --noconfirm "LivingEarth Wallpaper.spec"
+$test = Start-Process .\dist\LivingEarth-Wallpaper.exe -ArgumentList "--self-test" -WindowStyle Hidden -PassThru -Wait
+if ($test.ExitCode -ne 0) { throw "EXE 自检失败" }
+~~~
+
+发布工作流读取 config.py 中的 APP_VERSION 和 RELEASE_NOTES.md，仅在主分支更新发布说明或手动触发时运行。完整构建要求 imageio-ffmpeg 中的 Windows 编码器。已有标签或发布不会被覆盖。仅限本地调试时，可设置环境变量 LIVINGEARTH_SYSTEM_FFMPEG=1 并使用 PATH 中的 FFmpeg。
 
 ## 数据来源
 

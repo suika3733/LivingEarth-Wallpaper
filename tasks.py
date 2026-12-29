@@ -35,14 +35,19 @@ class TaskManager:
         try:
             entry["fn"](*entry["args"], task=entry, **entry["kwargs"])
         except Exception as e:
-            logger.exception("task %s failed", tid)
+            if not entry["cancel"]:
+                logger.exception("task %s failed", tid)
             with cls._lock:
-                if entry["status"] not in ("canceled",):
+                if entry["cancel"]:
+                    entry.update(status="canceled", msg="已取消")
+                else:
                     entry.update(status="error", error=str(e),
                                  msg=f"失败: {e}")
             return
         with cls._lock:
-            if entry["status"] != "canceled":
+            if entry["cancel"]:
+                entry.update(status="canceled", msg="已取消")
+            else:
                 entry.update(status="done", pct=100)
 
     @classmethod
@@ -56,6 +61,8 @@ class TaskManager:
             task["total"] = total
         if msg is not None:
             task["msg"] = msg
+        if total is None:
+            total = task.get("total")
         if total and current is not None:
             task["pct"] = max(0, min(100, int(current * 100 / total)))
         elif pct is not None:

@@ -18,7 +18,6 @@ from tasks import TaskManager
 logger = logging.getLogger(__name__)
 
 RAMMB_BASE = "https://rammb-slider.cira.colostate.edu"
-RETRY = 2
 SLEEP_BETWEEN = 0.2
 
 
@@ -30,31 +29,10 @@ def _load_remote_times(satellite: str, color: str) -> list:
     return [int(t) for t in data.get("timestamps_int", [])]
 
 
-def _iter_days(start: str, end: str):
-    """遍历【UTC 日期】区间。
-
-    用户输入的日期范围是本地日期；本地 00:00-07:59 的影像对应 UTC 前一天的
-    16:00-23:50，因此从 start 前一天开始拉取（归档时按本地日期归位，多余的
-    帧会自然落入前一天目录，幂等可重跑）。
-    """
-    d = datetime.date.fromisoformat(start) - datetime.timedelta(days=1)
-    e = datetime.date.fromisoformat(end)
-    while d <= e:
-        yield d
-        d += datetime.timedelta(days=1)
-
-
 def _fmt_time(tc) -> str:
     """time_code -> 本地 HH:MM"""
     _, lt = utc_to_local(str(tc))
     return f"{lt[:2]}:{lt[2:4]}"
-
-
-def list_remote_times(satellite: str, color: str, day) -> list:
-    """查询 RAMMB 某天可用时间戳列表（升序）"""
-    ts = _load_remote_times(satellite, color)
-    prefix = day.strftime("%Y%m%d")
-    return sorted(t for t in ts if str(t).startswith(prefix))
 
 
 def backfill(satellite, start, end, color=None, target_size=None, task=None):
@@ -66,61 +44,53 @@ def backfill(satellite, start, end, color=None, target_size=None, task=None):
     color = color or cfg.get("satellite_color", "natural_color")
     target_size = target_size or cfg.get("satellite_size", 1080)
 
-    # 1) 收集目标时间码
-    all_codes = []
-    for day in _iter_days(start, end):
-        if task and TaskManager.is_canceled(task):
-            return
-        try:
-            codes = list_remote_times(satellite, color, day)
-        except Exception as e:
-            logger.warning(f"[backfill] list times {day} failed: {e}")
-            codes = []
-        all_codes.extend((day, c) for c in codes)
-        TaskManager.report(task, msg=f"扫描远端 {day} ...")
-
-    total = len(all_codes)
-    if total == 0:
-        TaskManager.report(task, current=0, total=0,
-                           msg="该日期段远端无可用影像（仅支持最近约 40 天）")
+    first, last = map(datetime.date.fromisoformat, (start, end))
+    if last < first:
+        raise ValueError("结束日期不能早于开始日期")
+    TaskManager.report(task, msg="正在获取可用时刻…")
+    if TaskManager.is_canceled(task):
         return
-    TaskManager.report(task, current=0, total=total, msg=f"共 {total} 帧待回填")
-
-    done = 0
-    skipped = 0
-    failed = 0
-    for day, tc in all_codes:
-        if TaskManager.is_canceled(task):
-            raise RuntimeError("已取消")
-        # 归档目录按本地日期（与 archive_frame 一致）
+    # 一次请求覆盖整个窗口。先转换为本地日期再过滤，兼容跨日和夏令时。
+    times = _load_remote_times(satellite, color)
+    frames = []
+    for tc in sorted(set(times)):
         date, _ = utc_to_local(str(tc))
-        # 已归档则跳过（断点续传）
-        if (TIMELAPSE_DIR / satellite / date / f"{tc}.jpg").exists():
+        if first.isoformat() <= date <= last.isoformat():
+            frames.append((date, tc))
+    total = len(frames)
+    if not total:
+        TaskManager.report(task, current=0, total=0, msg="该日期段远端无可用影像")
+        return
+    added = skipped = failed = 0
+    TaskManager.report(task, current=0, total=total, msg=f"共 {total} 帧待检查")
+    for i, (date, tc) in enumerate(frames, 1):
+        if TaskManager.is_canceled(task):
+            return
+        dst = TIMELAPSE_DIR / satellite / date / f"{tc}.jpg"
+        if dst.exists():
             skipped += 1
-            done += 1
-            TaskManager.report(task, current=done, total=total,
-                               msg=f"跳过已有 {date} {_fmt_time(tc)}")
-            continue
-        ok = False
-        for attempt in range(RETRY + 1):
-            try:
-                path = fetch_satellite_image(
-                    satellite=satellite, color=color,
-                    target_size=target_size, time_code=tc)
-                if path:
-                    archive_frame(satellite, path, time_code=tc)
-                    ok = True
-                    break
-            except Exception as e:
-                logger.warning(f"[backfill] frame {tc} attempt {attempt}: {e}")
-            time.sleep(SLEEP_BETWEEN)
-        done += 1
-        if ok:
-            TaskManager.report(task, current=done, total=total,
-                               msg=f"已回填 {date} {_fmt_time(tc)}")
         else:
-            failed += 1
-            TaskManager.report(task, current=done, total=total,
-                               msg=f"帧失败 {date} {_fmt_time(tc)}")
-    TaskManager.report(task, current=done, total=total,
-                       msg=f"回填完成: 新增 {done - skipped} / 已有 {skipped} / 失败 {failed}")
+            result = {}
+            try:
+                # 瓦片层已独立重试，整帧失败时不要重新下载全部成功瓦片。
+                path = fetch_satellite_image(satellite=satellite, color=color,
+                                             target_size=target_size, time_code=tc)
+                if TaskManager.is_canceled(task):
+                    return
+                if path:
+                    result = archive_frame(satellite, path, time_code=tc)
+            except Exception:
+                logger.exception("回填失败 %s", tc)
+            if not result.get("ok"):
+                failed += 1
+            elif result.get("is_new"):
+                added += 1
+            else:
+                skipped += 1
+            time.sleep(SLEEP_BETWEEN)
+        TaskManager.report(task, current=i, total=total,
+                           msg=f"{date} {_fmt_time(tc)} · 新增 {added} / 已有 {skipped} / 失败 {failed}")
+    summary = f"新增 {added} / 已有 {skipped} / 失败 {failed}"
+    if failed and failed == total:
+        raise RuntimeError(summary)
+    TaskManager.report(task, msg=("部分完成: " if failed else "回填完成: ") + summary)

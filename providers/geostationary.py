@@ -7,6 +7,8 @@
 import datetime
 import json
 import logging
+import time
+from storage import staged_file
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -28,6 +30,12 @@ GEOSTATIONARY_SATELLITES = {
     "meteosat-0deg": {"name": "Meteosat 0° (欧/非)", "size": 464, "region": "europe_africa"},
     "meteosat-9":   {"name": "Meteosat-9 (印度洋)",  "size": 464, "region": "indian_ocean"},
 }
+
+for _sat, _data in GEOSTATIONARY_SATELLITES.items():
+    _data["agency"] = {"himawari": "JMA", "gk2a": "KMA"}.get(
+        _sat, "NOAA" if _sat.startswith("goes") else "EUMETSAT")
+    _data["region"] = {"americas": "美洲", "asia_pacific": "亚太",
+                       "europe_africa": "欧洲 / 非洲", "indian_ocean": "印度洋"}[_data["region"]]
 
 SATELLITE_SIZES = {k: v["size"] for k, v in GEOSTATIONARY_SATELLITES.items()}
 
@@ -52,6 +60,16 @@ def _get_time_code(satellite: str, color: str) -> tuple[int, str]:
     latest = data["timestamps_int"][0]
     date = datetime.datetime.strptime(str(latest), "%Y%m%d%H%M%S").strftime("%Y/%m/%d")
     return latest, date
+
+
+def observation_time(path) -> datetime.datetime:
+    code = Path(path).stem.rsplit("_", 1)[-1]
+    return datetime.datetime.strptime(code, "%Y%m%d%H%M%S").replace(
+        tzinfo=datetime.timezone.utc).astimezone()
+
+
+def observation_label(path):
+    return observation_time(path).strftime("观测 %Y-%m-%d %H:%M (UTC%z)")
 
 
 def _calc_scale(satellite: str, target_size: int) -> int:
@@ -84,17 +102,22 @@ def _fetch_and_compose(satellite: str, color: str, scale: int,
                        time_code: int, force: bool = False) -> str | None:
     """下载指定时刻的瓦片并拼接为整盘影像，返回缓存路径。
 
-    cache 路径 = SATELLITE_CACHE_DIR/{satellite}_{color}_{scale}_{time_code}.jpg
+    cache 路径 = SATELLITE_CACHE_DIR/complete/{satellite}_{color}_{scale}_{time_code}.jpg
     """
     base_url = _build_url(satellite, scale, color, time_code)
 
     SATELLITE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_key = f"{satellite}_{color}_{scale}_{time_code}"
-    cache_path = SATELLITE_CACHE_DIR / f"{cache_key}.jpg"
-
-    if not force and cache_path.exists():
-        logger.info(f"Using cached: {cache_path}")
-        return str(cache_path)
+    # 与旧版本允许缺块的缓存分开；历史归档仍能读取。
+    cache_path = SATELLITE_CACHE_DIR / "complete" / f"{cache_key}.jpg"
+    if not force and cache_path.is_file():
+        try:
+            with Image.open(cache_path) as cached:
+                if cached.size == (SATELLITE_SIZES[satellite] * 2**scale,) * 2:
+                    cached.verify()
+                    return str(cache_path)
+        except OSError:
+            logger.warning("缓存损坏，重新下载 %s", cache_key)
 
     # 瓦片数量: 2^scale x 2^scale
     tiles_n = 2 ** scale
@@ -103,39 +126,37 @@ def _fetch_and_compose(satellite: str, color: str, scale: int,
     logger.info(f"Fetching {satellite} ({color}) t={time_code}, scale={scale}, "
                 f"{tiles_n}x{tiles_n} tiles")
 
-    # 并行下载所有瓦片
-    tile_map: dict[tuple[int, int], Image.Image] = {}
-
-    def _fetch(row: int, col: int):
-        url = f"{base_url}/{str(row).zfill(3)}_{str(col).zfill(3)}.png"
-        img = _download_tile(url)
-        return (row, col), img
-
-    with ThreadPoolExecutor(max_workers=min(tiles_n * tiles_n, 16)) as pool:
-        futures = {pool.submit(_fetch, r, c): (r, c)
-                   for r in range(tiles_n) for c in range(tiles_n)}
-        for future in as_completed(futures):
-            try:
-                pos, img = future.result()
-                tile_map[pos] = img
-            except Exception as e:
-                logger.warning(f"Tile download failed: {e}")
-
-    if not tile_map:
-        logger.error("All tile downloads failed")
-        return None
-
-    # 拼接瓦片
-    full_w = tilesize * tiles_n
-    full_h = tilesize * tiles_n
+    full_w = full_h = tilesize * tiles_n
     canvas = Image.new("RGB", (full_w, full_h))
 
-    for (r, c), img in tile_map.items():
-        x = c * tilesize
-        y = r * tilesize
-        canvas.paste(img, (x, y))
+    def _fetch(row, col):
+        url = f"{base_url}/{row:03d}_{col:03d}.png"
+        for attempt in range(4):
+            try:
+                with _download_tile(url) as tile:
+                    if tile.size != (tilesize, tilesize):
+                        raise ValueError(f"瓦片尺寸异常 {tile.size}")
+                    return tile.convert("RGB")
+            except Exception:
+                if attempt == 3:
+                    raise
+                time.sleep(0.35 * 2**attempt)
 
-    canvas.save(str(cache_path), "JPEG", quality=94)
+    with ThreadPoolExecutor(max_workers=min(tiles_n**2, 12)) as pool:
+        pending = {pool.submit(_fetch, r, c): (r, c)
+                   for r in range(tiles_n) for c in range(tiles_n)}
+        for future in as_completed(pending):
+            row, col = pending.pop(future)
+            try:
+                with future.result() as tile:
+                    canvas.paste(tile, (col * tilesize, row * tilesize))
+            except Exception as exc:
+                for other in pending:
+                    other.cancel()
+                logger.warning("缺少瓦片 %s,%s，放弃本帧: %s", row, col, exc)
+                return None
+    with staged_file(cache_path) as tmp:
+        canvas.save(tmp, "JPEG", quality=94)
     logger.info(f"Saved: {cache_path} ({full_w}x{full_h})")
     return str(cache_path)
 

@@ -2,6 +2,7 @@
 import logging
 import os
 import requests
+from storage import staged_file
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -98,7 +99,7 @@ def download_image(image: ApodImage, hd: bool = True) -> str | None:
     try:
         resp = requests.get(url, timeout=60, stream=True)
         if resp.status_code == 200:
-            with open(cache_path, "wb") as f:
+            with staged_file(cache_path) as tmp, tmp.open("wb") as f:
                 for chunk in resp.iter_content(chunk_size=8192):
                     f.write(chunk)
             return str(cache_path)

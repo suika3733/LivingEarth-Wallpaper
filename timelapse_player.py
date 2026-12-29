@@ -25,7 +25,7 @@ import time
 from collections import OrderedDict
 from ctypes import wintypes
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 logger = logging.getLogger(__name__)
 
@@ -304,6 +304,8 @@ class Win32Backend:
         self._h = 0
         self._screen_dc = None
         self._mem_dc = None
+        self._bitmap = None
+        self._bits = ctypes.c_void_p()
 
     def create(self):
         try:
@@ -380,21 +382,23 @@ class Win32Backend:
         """更新一帧到分层窗口（PIL RGBA, 已缩放到屏幕尺寸）"""
         w, h = rgba_image.size
         bgra = rgba_image.tobytes("raw", "BGRA")
-        bmi = BITMAPINFO()
-        bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-        bmi.bmiHeader.biWidth = w
-        bmi.bmiHeader.biHeight = -h  # top-down
-        bmi.bmiHeader.biPlanes = 1
-        bmi.bmiHeader.biBitCount = 32
-        bmi.bmiHeader.biCompression = 0  # BI_RGB
-        bits = ctypes.c_void_p()
-        hbmp = gdi32.CreateDIBSection(self._mem_dc, ctypes.byref(bmi), 0,
-                                      ctypes.byref(bits), None, 0)
-        if not hbmp or not bits.value:
-            logger.error("timelapse CreateDIBSection failed "
-                         f"(hbmp={hbmp!r} bits={bits.value!r})")
-            return
-        ctypes.memmove(bits, bgra, len(bgra))
+        if not self._bitmap:
+            bmi = BITMAPINFO()
+            bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+            bmi.bmiHeader.biWidth = w
+            bmi.bmiHeader.biHeight = -h  # top-down
+            bmi.bmiHeader.biPlanes = 1
+            bmi.bmiHeader.biBitCount = 32
+            bmi.bmiHeader.biCompression = 0  # BI_RGB
+            hbmp = gdi32.CreateDIBSection(self._mem_dc, ctypes.byref(bmi), 0,
+                                          ctypes.byref(self._bits), None, 0)
+            if not hbmp or not self._bits.value:
+                logger.error("timelapse CreateDIBSection failed "
+                             f"(hbmp={hbmp!r} bits={self._bits.value!r})")
+                return
+            self._bitmap = hbmp
+        hbmp = self._bitmap
+        ctypes.memmove(self._bits, bgra, len(bgra))
         old = gdi32.SelectObject(self._mem_dc, hbmp)
         pt_dst = wintypes.POINT(0, 0)
         sz = wintypes.SIZE(w, h)
@@ -408,7 +412,6 @@ class Win32Backend:
             logger.error("timelapse UpdateLayeredWindow failed: "
                          f"{kernel32.GetLastError()}")
         gdi32.SelectObject(self._mem_dc, old)
-        gdi32.DeleteObject(hbmp)
 
     def set_bottom(self):
         """置底 + 确保挂接在桌面宿主（图标层之下）。
@@ -454,6 +457,9 @@ class Win32Backend:
         if self.hwnd:
             user32.DestroyWindow(self.hwnd)
             self.hwnd = None
+        if self._bitmap:
+            gdi32.DeleteObject(self._bitmap)
+            self._bitmap = None
         if self._mem_dc:
             gdi32.DeleteDC(self._mem_dc)
             self._mem_dc = None
@@ -466,7 +472,7 @@ class TimelapsePlayer:
     """播放内核：fps 定时循环、循环播放、低帧数降速、暂停/恢复"""
 
     def __init__(self, fps=10, low_fps=3, low_threshold=8,
-                 keep_bottom_interval=5.0, frame_cache_size=10):
+                 keep_bottom_interval=5.0, frame_cache_size=10, scan_interval=30, cache_mb=128):
         self.fps = int(fps)
         self.low_fps = int(low_fps)
         self.low_threshold = low_threshold
@@ -479,6 +485,9 @@ class TimelapsePlayer:
         self._pause.set()
         self._cache = OrderedDict()
         self._cache_size = frame_cache_size
+        self._cache_budget = cache_mb * 1024 * 1024
+        self._scan_interval = max(1, scan_interval)
+        self._ready = threading.Event()
         self._lock = threading.Lock()
         self._state = {"running": False, "sat": None, "date": None,
                        "frames": 0, "fps": self.fps, "paused": False}
@@ -491,6 +500,8 @@ class TimelapsePlayer:
         date = date or datetime.date.today().isoformat()
         self._source = FrameSource(satellite, date)
         self._backend = Win32Backend()
+        self._state.pop("error", None)
+        self._ready.clear()
         self._stop.clear()
         self._pause.set()
         with self._lock:
@@ -498,19 +509,18 @@ class TimelapsePlayer:
                                fps=self.fps)
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
-        # 等待窗口创建成功（最多 5s）
-        for _ in range(50):
-            if self._backend.hwnd:
-                break
-            if not self._thread.is_alive():
-                break
-            time.sleep(0.1)
+        if not self._ready.wait(5):
+            self.stop()
+            raise RuntimeError("壁纸窗口启动超时")
         return self.state()
 
     def stop(self):
         self._stop.set()
+        self._pause.set()  # 暂停线程也必须唤醒，才能在所属线程释放窗口
         if self._thread:
             self._thread.join(timeout=3)
+            if self._thread.is_alive():
+                raise RuntimeError("壁纸线程仍在停止，请稍后重试")
             self._thread = None
         # 窗口由播放线程在 _loop finally 中销毁（DestroyWindow 须由窗口所属线程调用，
         # 跨线程销毁会失败/死锁），这里只断开引用
@@ -533,9 +543,7 @@ class TimelapsePlayer:
     def state(self) -> dict:
         with self._lock:
             s = dict(self._state)
-        s["running"] = bool(self._thread and self._thread.is_alive())
-        if self._source:
-            s["frames"] = len(self._source.list())
+        s["running"] = bool(s["running"] and self._thread and self._thread.is_alive())
         return s
 
     # ---------------- 内部 ----------------
@@ -544,14 +552,15 @@ class TimelapsePlayer:
         if name in self._cache:
             self._cache.move_to_end(name)
             return self._cache[name]
-        img = Image.open(self._source.dir / name)
-        img = img.convert("RGBA")
         sw, sh = self._backend._w, self._backend._h
-        if img.size != (sw, sh):
-            img = img.resize((sw, sh), Image.LANCZOS)
-        self._cache[name] = img
-        while len(self._cache) > self._cache_size:
-            self._cache.popitem(last=False)
+        with Image.open(self._source.dir / name) as original:
+            img = ImageOps.pad(original.convert("RGB"), (sw, sh), Image.LANCZOS,
+                               color="black").convert("RGBA")
+        limit = min(self._cache_size, self._cache_budget // (sw * sh * 4))
+        if limit:
+            self._cache[name] = img
+            while len(self._cache) > limit:
+                self._cache.popitem(last=False)
         return img
 
     def _loop(self):
@@ -562,9 +571,14 @@ class TimelapsePlayer:
             with self._lock:
                 self._state["running"] = False
                 self._state["error"] = str(e)
+            self._ready.set()
+            self._backend.close()
             return
         with self._lock:
             self._state["running"] = True
+        self._ready.set()
+        frames = []
+        next_scan = 0
         idx = 0
         last_bottom = 0.0
         try:
@@ -572,7 +586,10 @@ class TimelapsePlayer:
                 self._pause.wait()          # 暂停时阻塞
                 if self._stop.is_set():
                     break
-                frames = self._source.list()
+                started = time.monotonic()
+                if started >= next_scan:
+                    frames = self._source.list()
+                    next_scan = started + self._scan_interval
                 n = len(frames)
                 fps = self.fps if n >= self.low_threshold else self.low_fps
                 if n:
@@ -594,7 +611,7 @@ class TimelapsePlayer:
                 with self._lock:
                     self._state["frames"] = n
                     self._state["fps"] = fps
-                self._stop.wait(1.0 / fps)
+                self._stop.wait(max(0.001, 1.0 / fps - (time.monotonic() - started)))
         finally:
             with self._lock:
                 self._state["running"] = False

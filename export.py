@@ -1,15 +1,19 @@
 """时间流逝导出 - 从存档帧序列合成动画 (GIF / MP4)
 
 - GIF: Pillow save_all，零新增依赖
-- MP4: imageio + imageio-ffmpeg（可选依赖，打包时引入）；未安装时返回明确错误
+- MP4: FFmpeg 管道逐帧编码，支持打包的 imageio-ffmpeg 或系统 FFmpeg
 - interval 抽帧间隔：1=全部，2=隔一取一，用于控制导出体积
 - 进度经 TaskManager.report 上报，支持取消
 """
 import datetime
 import logging
+import subprocess
+import shutil
+import tempfile
+from storage import staged_file
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from config import EXPORT_DIR
 from archive import list_frames
@@ -56,12 +60,15 @@ def export_timelapse(satellite, start, end, fmt="gif", fps=10,
         name = f"{satellite}_{start}_{end}_fps{fps}.{fmt}"
         out = EXPORT_DIR / name
 
-    if fmt == "gif":
-        _export_gif(frames, out, fps, total, task)
-    elif fmt == "mp4":
-        _export_mp4(frames, out, fps, total, task)
-    else:
-        raise ValueError(f"不支持的格式: {fmt}")
+    with staged_file(out) as tmp:
+        if fmt == "gif":
+            _export_gif(frames, tmp, fps, total, task)
+        elif fmt == "mp4":
+            _export_mp4(frames, tmp, fps, total, task)
+        else:
+            raise ValueError(f"不支持的格式: {fmt}")
+        if TaskManager.is_canceled(task):
+            raise RuntimeError("已取消")
 
     TaskManager.report(task, current=total, total=total, msg=f"完成: {out.name}")
     return str(out)
@@ -80,36 +87,50 @@ def _export_gif(frames, out, fps, total, task):
             imgs.append(im)
             TaskManager.report(task, current=i + 1, total=total,
                                msg=f"读取帧 {i + 1}/{total}")
-        imgs[0].save(out, save_all=True, append_images=imgs[1:],
+        imgs[0].save(out, format="GIF", save_all=True, append_images=imgs[1:],
                      duration=duration, loop=0, optimize=False)
     finally:
         for im in imgs:
             im.close()
 
 
+def ffmpeg_executable():
+    try:
+        from imageio_ffmpeg import get_ffmpeg_exe
+        return get_ffmpeg_exe()
+    except (ImportError, RuntimeError):
+        path = shutil.which("ffmpeg")
+        if not path:
+            raise RuntimeError("MP4 导出需要 FFmpeg。请安装 imageio-ffmpeg 或使用完整版。")
+        return path
+
+
 def _export_mp4(frames, out, fps, total, task):
-    try:
-        import imageio.v2 as imageio
-    except ImportError:
+    with Image.open(frames[0]) as first:
+        size = tuple(max(2, n - n % 2) for n in first.size)
+    args = [ffmpeg_executable(), "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
+            "-r", str(max(1, int(fps))), "-i", "pipe:0", "-an", "-c:v", "libx264",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", str(out)]
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+            args, stdin=subprocess.PIPE, stderr=errors, stdout=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
         try:
-            import imageio_ffmpeg  # noqa: F401  确保 ffmpeg 二进制可用
-            import imageio.v2 as imageio
-        except ImportError:
-            raise RuntimeError("MP4 导出需要 imageio-ffmpeg，请改用 GIF 导出")
-    writer = imageio.get_writer(str(out), fps=max(1, int(fps)),
-                                codec="libx264", quality=8)
-    try:
-        for i, p in enumerate(frames):
-            if TaskManager.is_canceled(task):
-                writer.close()
-                raise RuntimeError("已取消")
-            im = Image.open(p).convert("RGB")
-            writer.append_data(im)
-            im.close()
-            TaskManager.report(task, current=i + 1, total=total,
-                               msg=f"编码 {i + 1}/{total}")
-    finally:
-        try:
-            writer.close()
-        except Exception:
-            pass
+            for i, p in enumerate(frames, 1):
+                if TaskManager.is_canceled(task):
+                    raise RuntimeError("已取消")
+                with Image.open(p) as frame:
+                    rgb = ImageOps.pad(frame.convert("RGB"), size, color="black")
+                    proc.stdin.write(rgb.tobytes())
+                TaskManager.report(task, current=i, total=total, msg=f"编码 {i}/{total}")
+            proc.stdin.close()
+            if proc.wait() != 0:
+                raise BrokenPipeError
+        except BrokenPipeError as exc:
+            proc.wait()
+            errors.seek(0)
+            raise RuntimeError("FFmpeg 编码失败 " + errors.read(500).decode(errors="replace")) from exc
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()

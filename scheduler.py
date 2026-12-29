@@ -3,12 +3,13 @@ import threading
 import logging
 from datetime import datetime, timedelta
 
-from config import load_config, save_config, load_metadata, save_metadata
+from config import load_config, update_config, load_metadata, save_metadata
 from nasa_api import fetch_apod, download_image
 from categorizer import categorize_image
 from wallpaper import set_wallpaper, watermark_image
 from providers import GEOSTATIONARY_SATELLITES, fetch_satellite_image, fetch_sdo_image
 from archive import archive_frame
+from providers.geostationary import observation_label
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,7 @@ _stop_event = threading.Event()
 _last_earth_tick = None  # Himawari-8 上次更新时间
 
 
-def check_and_update() -> bool:
+def check_and_update(apply=None) -> bool:
     """NASA APOD 每日检查更新"""
     config = load_config()
     selected_category = config.get("selected_category", "all")
@@ -41,7 +42,7 @@ def check_and_update() -> bool:
         download_image(image)
         return False
 
-    path = download_image(image)
+    path = download_image(image, hd=config.get("hd", True))
     if not path:
         logger.warning("Image download failed")
         return False
@@ -50,6 +51,8 @@ def check_and_update() -> bool:
     px = config.get("wallpaper_pos_x", 50)
     py = config.get("wallpaper_pos_y", 50)
     sc = config.get("wallpaper_scale", 100)
+    if apply:
+        return apply(image, path)
     wp_path = watermark_image(
         path,
         left_text="来源: NASA 每日天文图片 (APOD)",
@@ -58,8 +61,7 @@ def check_and_update() -> bool:
     )
     if set_wallpaper(wp_path, image.date.replace("-", ""), style=style,
                      pos_x=px, pos_y=py, scale=sc):
-        config["last_update"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        save_config(config)
+        update_config(last_update=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
         logger.info("Wallpaper updated")
         return True
 
@@ -93,12 +95,11 @@ def check_and_update_satellite() -> bool:
     now = datetime.now()
     wp_path = watermark_image(path,
         left_text=f"来源: {name}",
-        right_text=f"拍摄时间: {now.strftime('%Y-%m-%d %H:%M')} (UTC+8)",
+        right_text=observation_label(path),
         output_key=f"sat_{sat}")
     if set_wallpaper(wp_path, f"sat_{sat}", style=style,
                      pos_x=px, pos_y=py, scale=sc):
-        config["last_sat_update"] = now.strftime("%Y-%m-%d %H:%M:%S")
-        save_config(config)
+        update_config(last_sat_update=now.strftime("%Y-%m-%d %H:%M:%S"))
         logger.info(f"Satellite wallpaper updated: {name}")
         return True
     return False
@@ -127,8 +128,7 @@ def check_and_update_sdo() -> bool:
         output_key=f"sdo_{band}")
     if set_wallpaper(wp_path, f"sdo_{band}", style=style,
                      pos_x=px, pos_y=py, scale=sc):
-        config["last_sdo_update"] = now.strftime("%Y-%m-%d %H:%M:%S")
-        save_config(config)
+        update_config(last_sdo_update=now.strftime("%Y-%m-%d %H:%M:%S"))
         logger.info(f"SDO wallpaper updated: {name}")
         return True
     return False
@@ -171,7 +171,7 @@ def _scheduler_loop():
                     continue
 
                 today = datetime.now().strftime("%Y-%m-%d")
-                last_update = config.get("last_update", "")
+                last_update = config.get("last_update") or ""
                 if last_update.startswith(today):
                     update_time = config.get("update_time", "09:00")
                     tomorrow = datetime.now() + timedelta(days=1)
@@ -221,3 +221,63 @@ def stop_scheduler():
 
 def is_scheduler_running() -> bool:
     return _scheduler_thread is not None and _scheduler_thread.is_alive()
+
+
+class RefreshLoop:
+    """WebView 的单一时钟。各数据源独立，慢请求不会重叠或阻塞其他数据源。"""
+    def __init__(self, callback, countdown):
+        self.callback = callback
+        self.countdown = countdown
+        self.stopped = threading.Event()
+        self.lock = threading.Lock()
+        self.jobs = {}
+        self.thread = None
+        self.busy = set()
+
+    def start(self):
+        with self.lock:
+            if not self.running and not self.stopped.is_set():
+                self.thread = threading.Thread(target=self._run, daemon=True)
+                self.thread.start()
+
+    @property
+    def running(self):
+        return bool(self.thread and self.thread.is_alive())
+
+    def configure(self, key, seconds, enabled):
+        import time
+        with self.lock:
+            if not enabled:
+                self.jobs.pop(key, None)
+            elif key not in self.jobs or self.jobs[key][0] != seconds:
+                self.jobs[key] = (seconds, time.monotonic() + seconds)
+
+    def _run(self):
+        import time
+        while not self.stopped.wait(1):
+            with self.lock:
+                now = time.monotonic()
+                ticks = {}
+                for key, (period, deadline) in list(self.jobs.items()):
+                    if deadline <= now and key not in self.busy:
+                        self.busy.add(key)
+                        deadline = now + period
+                        self.jobs[key] = (period, deadline)
+                        threading.Thread(target=self._work, args=(key,), daemon=True).start()
+                    ticks[key] = max(0, int(deadline - now))
+            for key, remaining in ticks.items():
+                if key != "apod":
+                    self.countdown(key, remaining)
+
+    def _work(self, key):
+        try:
+            if not self.stopped.is_set():
+                self.callback(key)
+        except Exception:
+            logger.exception("刷新失败 %s", key)
+        finally:
+            with self.lock:
+                self.busy.discard(key)
+
+    def stop(self):
+        self.stopped.set()

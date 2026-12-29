@@ -1,5 +1,5 @@
 /* ============================================================
-   RealEarth — 前端逻辑 (Web 视图)
+   LivingEarth — 前端逻辑 (Web 视图)
    通过 window.pywebview.api 与 Python 后端通信
    ============================================================ */
 (function () {
@@ -100,6 +100,7 @@
       $("sat-info-agency").textContent = info.agency;
       $("sat-info-region").textContent = info.region;
       $("sat-info-color").textContent = info.color_label;
+      $("sat-pixels").textContent = info.pixels + " × " + info.pixels;
     }
   }
 
@@ -123,6 +124,8 @@
     const el = $("st-mode");
     el.textContent = st.status_text || "";
     el.classList.remove("ok", "error");
+    $("st-clock").textContent = st.scheduler_running ? "调度器运行中" : "调度器已停止";
+    $("st-dot").style.opacity = st.scheduler_running ? "1" : "0.3";
     $("st-cache").textContent = "缓存: " + st.cache_count + " 张";
     $("st-disk").textContent = "磁盘占用: " + st.disk_mb + " MB";
   }
@@ -145,6 +148,7 @@
   }
 
   function renderAll(st) {
+    $("app-version").textContent = "v" + st.version;
     state.source = st.source;
     setAccent(st.source);
     renderCategories(st.categories);
@@ -167,6 +171,7 @@
       setSwitch("set-auto-update", st.settings.auto_update);
       setSwitch("set-hd", st.settings.hd);
       setSwitch("set-auto-start", st.settings.auto_start);
+      setSwitch("set-watermark", st.settings.watermark);
       // 壁纸位置与大小
       $("set-pos-x").value = st.settings.wallpaper_pos_x ?? 50;
       $("set-pos-y").value = st.settings.wallpaper_pos_y ?? 50;
@@ -321,8 +326,11 @@
     list.innerHTML = '<div class="tl-empty">加载日期…</div>';
     try {
       const d = await api().get_timelapse_days(sat);
+      if (tl.sat !== sat) return;
       const days = (d.days || []).reverse(); // 最新在前
       if (!days.length) {
+        tl.frames = [];
+        tl.date = null;
         list.innerHTML = '<div class="tl-empty">暂无归档<br>勾选归档卫星后自动累积<br>或使用「历史回填」补数据</div>';
         $("tl-thumb-strip").innerHTML = "";
         clearTlPreview();
@@ -375,6 +383,7 @@
     showLoading("tl");
     try {
       const d = await api().get_timelapse_frames(sat, date);
+      if (tl.sat !== sat || tl.date !== date) return;
       tl.frames = d.frames || [];
       tl.idx = 0;
       renderThumbStrip();
@@ -406,6 +415,7 @@
       img.onclick = () => onThumbClick(i);
       strip.appendChild(img);
     });
+    if (tl._obs) tl._obs.disconnect();
     if (!tl._obs) {
       tl._obs = new IntersectionObserver((entries) => {
         entries.forEach((en) => {
@@ -422,7 +432,7 @@
     if (img.src || tl.thumbCache[t]) return;
     tl.thumbCache[t] = true;
     api()
-      .get_timelapse_frame_image(tl.sat, tl.date, t)
+      .get_timelapse_frame_image(tl.sat, tl.date, t, true)
       .then((d) => {
         if (d && d.ok) img.src = d.image;
       })
@@ -449,7 +459,9 @@
 
   async function showFrame(time) {
     const tl = tlInitState();
+    const ticket = tl.ticket = (tl.ticket || 0) + 1;
     const d = await api().get_timelapse_frame_image(tl.sat, tl.date, time);
+    if (ticket !== tl.ticket) return;
     if (!d || !d.ok) return;
     const loc = tcToLocal(time);
     $("tl-frame-img").src = d.image;
@@ -474,17 +486,26 @@
     tl.playing = true;
     $("tl-play-btn").innerHTML = "&#10074;&#10074; 暂停";
     tl.timer = setInterval(async () => {
-      if (!tl.playing) return;
+      if (!tl.playing || tl.pending) return;
       const n = tl.frames.length;
       if (!n) return;
       tl.idx = (tl.idx + 1) % n;
-      await showFrame(tl.frames[tl.idx].time);
-      updatePlayInfo();
+      tl.pending = true;
+      try {
+        await showFrame(tl.frames[tl.idx].time);
+        updatePlayInfo();
+      } catch {
+        tlStopPreview();
+        setStatus("帧读取失败", false);
+      } finally {
+        tl.pending = false;
+      }
     }, 250); // 预览 4fps（受帧 base64 传输限制）
   }
 
   function tlStopPreview() {
     const tl = tlInitState();
+    tl.ticket = (tl.ticket || 0) + 1;
     tl.playing = false;
     if (tl.timer) {
       clearInterval(tl.timer);
@@ -534,8 +555,8 @@
   // ---- 动态壁纸 ----
   async function onLiveStart() {
     const tl = tlInitState();
-    if (!tl.sat) {
-      setStatus("请先选择卫星", false);
+    if (!tl.sat || !tl.date || !tl.frames.length) {
+      setStatus("请选择有归档帧的日期", false);
       return;
     }
     const d = await api().start_live_wallpaper(tl.sat, tl.date || null);
@@ -656,6 +677,8 @@
       if (done) {
         setStatus("任务完成: " + msg, true);
         if (tl2.sat) refreshTlDays(tl2.sat, tl2.date);
+      } else if (p.status === "canceled") {
+        setStatus("任务已取消", true);
       } else if (p.status === "error") {
         setStatus("任务失败: " + (p.error || ""), false);
       }
@@ -720,12 +743,16 @@
 
   async function onSatSelect(id) {
     const info = await api().set_satellite(id);
+    setPreview("sat", null);
+    setOverlay("sat", null);
     renderSatellites(await api().get_satellites(), info);
     $("sat-dropdown").classList.remove("open");
   }
 
   async function onBandClick(key) {
     const info = await api().set_sdo_band(key);
+    setPreview("sdo", null);
+    setOverlay("sdo", null);
     document.querySelectorAll("#sdo-band-list .band-item").forEach((it) =>
       it.classList.toggle("active", it.dataset.key === key)
     );
@@ -810,8 +837,14 @@
     $("sat-trigger").onclick = () =>
       $("sat-dropdown").classList.toggle("open");
     // 颜色/分辨率分段
-    bindSeg("sat-color-seg", (v) => api().set_sat_color(v));
-    bindSeg("sat-size-seg", (v) => api().set_sat_size(v));
+    async function changeSatOption(request) {
+      setPreview("sat", null);
+      setOverlay("sat", null);
+      const info = await request;
+      renderSatellites(await api().get_satellites(), info);
+    }
+    bindSeg("sat-color-seg", (v) => changeSatOption(api().set_sat_color(v)));
+    bindSeg("sat-size-seg", (v) => changeSatOption(api().set_sat_size(v)));
     $("sat-fetch").onclick = async () => {
       showLoading("sat");
       try {
@@ -913,13 +946,15 @@
         wallpaper_scale: parseInt($("set-scale").value, 10),
         auto_update: $("set-auto-update").dataset.on === "true",
         hd: $("set-hd").dataset.on === "true",
+        watermark: $("set-watermark").dataset.on === "true",
         auto_start: $("set-auto-start").dataset.on === "true",
       };
       const r = await api().save_settings(s);
       if (r.ok) closeModal("settings-modal");
+      else window.alert(r.msg || "设置保存失败");
     };
     // 设置开关
-    ["set-auto-update", "set-hd", "set-auto-start"].forEach((id) => {
+    ["set-auto-update", "set-hd", "set-auto-start", "set-watermark"].forEach((id) => {
       $(id).onclick = () =>
         ($(id).dataset.on = $(id).dataset.on === "true" ? "false" : "true");
     });
@@ -1012,7 +1047,7 @@
   window.onSatRefreshed = (d) => {
     if (!d) return;
     setPreview("sat", d);
-    setOverlay("sat", { title: d.title, image: d.image });
+    setOverlay("sat", { title: d.title, info: d.meta, image: d.image });
   };
   window.onSdoRefreshing = (b) => {
     if (b) showLoading("sdo");
@@ -1021,7 +1056,7 @@
   window.onSdoRefreshed = (d) => {
     if (!d) return;
     setPreview("sdo", d);
-    setOverlay("sdo", { title: d.title, image: d.image });
+    setOverlay("sdo", { title: d.title, info: d.meta, image: d.image });
   };
   window.onStatus = (text, ok) => setStatus(text, ok);
   window.onAutoFetchDone = (count) => {
@@ -1036,11 +1071,14 @@
   // ----------------------------------------------------------
   function start() {
     bind();
+    let initialized = false;
     function doInit() {
+      if (initialized) return;
       if (!window.pywebview || !window.pywebview.api) {
         console.warn("pywebview api 不可用 (非桌面环境)");
         return;
       }
+      initialized = true;
       return api().init()
         .then((st) => { renderAll(st); })
         .catch((e) => { setStatus('初始化失败: ' + (e.message || e), false); });

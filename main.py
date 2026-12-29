@@ -64,10 +64,10 @@ class Api:
         return self._backend.set_satellite(sat_id)
 
     def set_sat_color(self, color):
-        self._backend.set_sat_color(color)
+        return self._backend.set_sat_color(color)
 
     def set_sat_size(self, size):
-        self._backend.set_sat_size(size)
+        return self._backend.set_sat_size(size)
 
     def fetch_satellite(self):
         return self._backend.fetch_satellite()
@@ -98,8 +98,8 @@ class Api:
     def get_timelapse_frames(self, satellite, date):
         return self._backend.get_timelapse_frames(satellite, date)
 
-    def get_timelapse_frame_image(self, satellite, date, time_code):
-        return self._backend.get_timelapse_frame_image(satellite, date, time_code)
+    def get_timelapse_frame_image(self, satellite, date, time_code, thumb=False):
+        return self._backend.get_timelapse_frame_image(satellite, date, time_code, thumb)
 
     def set_archive_sat(self, satellite, on):
         return self._backend.set_archive_sat(satellite, on)
@@ -211,7 +211,7 @@ class Api:
 def main():
     api = Api()
     window = webview.create_window(
-        "RealEarth",
+        "LivingEarth Wallpaper",
         url=resource_path(os.path.join("web", "index.html")),
         js_api=api,
         frameless=True,
@@ -226,12 +226,40 @@ def main():
     api._backend._window = window  # 同上
     # 首次启动自动拉取近 10 天 APOD
     api._backend.auto_fetch_on_startup()
-    webview.start(debug=False)
+    webview.start(window.minimize if "--minimized" in sys.argv else None, debug=False)
+
+
+def smoke_test():
+    """离线验证打包产物。不会打开窗口、连接卫星或修改用户桌面。"""
+    import tempfile
+    from pathlib import Path
+    from PIL import Image
+    from export import _export_mp4, _export_gif
+    from config import APP_VERSION
+    for name in ("index.html", "app.js", "styles.css", "logo.png"):
+        if not Path(resource_path(os.path.join("web", name))).is_file():
+            raise RuntimeError("缺少界面文件 " + name)
+    with tempfile.TemporaryDirectory() as temp:
+        files = []
+        for i, color in enumerate(("red", "green", "blue")):
+            path = Path(temp) / f"{i}.jpg"
+            Image.new("RGB", (80 + i, 64), color).save(path)
+            files.append(path)
+        video = Path(temp) / "smoke.mp4"
+        gif = Path(temp) / "smoke.gif"
+        _export_mp4(files, video, 10, 3, None)
+        _export_gif(files, gif, 10, 3, None)
+        if b"ftyp" not in video.read_bytes()[:32] or not gif.read_bytes().startswith(b"GIF"):
+            raise RuntimeError("媒体导出验证失败")
+    return APP_VERSION
 
 
 if __name__ == "__main__":
     try:
-        main()
+        if "--self-test" in sys.argv:
+            smoke_test()
+        else:
+            main()
     except Exception:
         # 兜底: 异常写入日志, 避免窗口模式静默退出难以排查
         import traceback
