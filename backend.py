@@ -10,7 +10,6 @@ import io
 import json
 import logging
 import os
-import sys
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -568,12 +567,6 @@ class RealEarthBackend:
                 return {"ok": False, "msg": f"壁纸窗口创建失败: {err}",
                         "live": state}
             self._save(timelapse_live_sat=satellite, timelapse_live_date=date)
-            # 主窗口全屏/最大化时会完全遮住底层壁纸窗口，自动最小化让壁纸立即可见
-            try:
-                if self._window is not None:
-                    self._window.minimize()
-            except Exception:
-                pass
             return {"ok": True, "live": state}
         except Exception as e:
             logger.error(f"start live wallpaper error: {e}")
@@ -819,39 +812,11 @@ class RealEarthBackend:
     # ------------------------------------------------------------------
     # 窗口控制
     # ------------------------------------------------------------------
-    def minimize(self):
-        if self._window:
-            try:
-                self._window.minimize()
-            except Exception:
-                pass
-        return {"ok": True}
-
-    def _ui_log(self, msg):
-        try:
-            base_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
-            with open(os.path.join(base_dir, "ui_action.log"), "a", encoding="utf-8") as f:
-                f.write(f"{datetime.now().isoformat()} {msg}\n")
-        except Exception:
-            pass
-
-    def quit_app(self):
-        self._ui_log("backend quit_app called")
+    def shutdown(self):
+        """所有退出入口均在 WebView 主循环结束后停止后台任务。"""
         self._clock.stop()
-        try:
+        if self._tl_player:
             self.stop_live_wallpaper()
-        except Exception:
-            pass
-        if self._window:
-            try:
-                self._window.destroy()
-                self._ui_log("window.destroy OK")
-            except Exception as e:
-                self._ui_log(f"window.destroy error: {e}")
-        # 确保进程真正退出（pywebview window.destroy 不一定能让 start() 返回）
-        import os, threading
-        threading.Thread(target=lambda: os._exit(0), daemon=True).start()
-        return {"ok": True}
 
     def get_initial_state(self):
         return {

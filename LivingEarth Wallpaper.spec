@@ -28,7 +28,7 @@ hiddenimports += ['providers', 'providers.geostationary', 'providers.sdo',
 
 # --- web 静态资源 ---
 web_dir = os.path.join(os.path.dirname(SPEC), 'web')
-datas += [(web_dir, 'web')]
+datas += [(web_dir, 'web'), ('docs/app.ico', 'docs')]
 
 a = Analysis(
     ['main.py'],

@@ -1,4 +1,4 @@
-"""RealEarth — Web 视图桌面应用 (pywebview + HTML/CSS)
+"""LivingEarth — Web 视图桌面应用 (pywebview + HTML/CSS)
 
 UI 严格按 "Cosmic Observatory" v5.0 设计系统 (见 RealEarth_Design_Spec.md)。
 后端逻辑见 backend.py, 与 UI 框架完全解耦。
@@ -9,6 +9,7 @@ import sys
 import webview
 
 from backend import RealEarthBackend
+from tray import SystemTray
 
 
 def resource_path(rel):
@@ -24,6 +25,7 @@ class Api:
         self._backend = RealEarthBackend()
         self._window_ref = None  # 下划线前缀，避免 pywebview 递归暴露
         self._maximized = False
+        self._tray = None
 
     # ---- 生命周期 ----
     def init(self):
@@ -117,7 +119,10 @@ class Api:
         return self._backend.open_timelapse_export()
 
     def start_live_wallpaper(self, satellite, date=None, fps=None):
-        return self._backend.start_live_wallpaper(satellite, date, fps)
+        result = self._backend.start_live_wallpaper(satellite, date, fps)
+        if result.get("ok"):
+            result["tray"] = self.minimize()
+        return result
 
     def stop_live_wallpaper(self):
         return self._backend.stop_live_wallpaper()
@@ -158,30 +163,10 @@ class Api:
         return self._backend.get_status()
 
     # ---- 窗口控制 ----
-    def _ui_log(self, msg):
-        try:
-            base_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
-            with open(os.path.join(base_dir, "ui_action.log"), "a", encoding="utf-8") as f:
-                f.write(f"{__import__('datetime').datetime.now().isoformat()} {msg}\n")
-        except Exception:
-            pass
-
     def minimize(self):
-        self._ui_log(f"minimize called, window_ref={self._window_ref is not None}")
-        if self._window_ref:
-            try:
-                self._window_ref.minimize()
-                self._ui_log("minimize OK")
-                return {"ok": True}
-            except Exception as e:
-                self._ui_log(f"minimize error: {e}")
-            # fallback: 隐藏窗口
-            try:
-                self._window_ref.hide()
-                self._ui_log("hide fallback OK")
-            except Exception as e:
-                self._ui_log(f"hide fallback error: {e}")
-        return {"ok": True}
+        if self._tray is None:
+            return {"ok": False, "msg": "系统托盘尚未就绪"}
+        return self._tray.minimize()
 
     def toggle_maximize(self):
         if self._window_ref:
@@ -196,15 +181,8 @@ class Api:
         return {"ok": True}
 
     def quit_app(self):
-        self._ui_log("quit_app called")
-        try:
-            self._backend.quit_app()
-            self._ui_log("backend quit_app returned")
-        except Exception as e:
-            self._ui_log(f"backend quit_app error: {e}")
-        # 强制退出进程（window.destroy 在某些环境下无法让 webview.start 返回）
-        import os as _os, threading as _th
-        _th.Thread(target=lambda: _os._exit(0), daemon=True).start()
+        if self._window_ref:
+            self._window_ref.destroy()
         return {"ok": True}
 
 
@@ -224,9 +202,14 @@ def main():
     )
     api._window_ref = window      # 下划线前缀，避免 pywebview 递归暴露 window 对象
     api._backend._window = window  # 同上
+    api._tray = SystemTray(window, start_hidden="--minimized" in sys.argv)
+    window.events.before_show += api._tray.install
     # 首次启动自动拉取近 10 天 APOD
     api._backend.auto_fetch_on_startup()
-    webview.start(window.minimize if "--minimized" in sys.argv else None, debug=False)
+    try:
+        webview.start(debug=False, icon=resource_path("docs/app.ico"))
+    finally:
+        api._backend.shutdown()
 
 
 def smoke_test():
@@ -239,6 +222,8 @@ def smoke_test():
     for name in ("index.html", "app.js", "styles.css", "logo.png"):
         if not Path(resource_path(os.path.join("web", name))).is_file():
             raise RuntimeError("缺少界面文件 " + name)
+    with Image.open(resource_path("docs/app.ico")) as icon:
+        icon.load()
     with tempfile.TemporaryDirectory() as temp:
         files = []
         for i, color in enumerate(("red", "green", "blue")):

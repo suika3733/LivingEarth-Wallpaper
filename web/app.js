@@ -562,7 +562,8 @@
     const d = await api().start_live_wallpaper(tl.sat, tl.date || null);
     if (d && d.ok) {
       updateLiveUI(d.live);
-      setStatus("动态壁纸已启动 · 已嵌入桌面图标层之下，图标不会被遮挡 · 主窗口已最小化，点击任务栏图标可恢复控制", true);
+      setStatus(d.tray.ok ? "动态壁纸已启动 · 单击系统托盘图标恢复窗口"
+                          : "动态壁纸已启动 · " + d.tray.msg, d.tray.ok);
     } else {
       setStatus((d && d.msg) || "动态壁纸启动失败", false);
     }
@@ -784,7 +785,16 @@
     );
 
     // 窗口控制
-    $("btn-min").onclick = () => api() && api().minimize();
+    async function minimizeToTray() {
+      if (!api()) return;
+      try {
+        const result = await api().minimize();
+        if (!result.ok) setStatus(result.msg, false);
+      } catch {
+        setStatus("无法收至系统托盘，请重试", false);
+      }
+    }
+    $("btn-min").onclick = minimizeToTray;
     $("btn-max").onclick = () => api() && api().toggle_maximize();
     $("btn-close").onclick = () => openModal("close-modal");
 
@@ -966,7 +976,7 @@
     // 关闭对话框
     $("close-min").onclick = async () => {
       closeModal("close-modal");
-      if (api()) await api().minimize();
+      await minimizeToTray();
     };
     $("close-quit").onclick = async () => {
       closeModal("close-modal");
