@@ -212,6 +212,7 @@ svg { display: block; }
   color: var(--text-secondary); cursor: pointer; font-size: 13px;
   transition: background var(--t-fast), color var(--t-fast);
 }
+button.side-btn { border: 0; background: transparent; font-family: inherit; }
 .side-btn svg { width: 16px; height: 16px; }
 .side-btn:hover { background: var(--bg-sidebar-hover); color: var(--text-primary); }
 .side-version {

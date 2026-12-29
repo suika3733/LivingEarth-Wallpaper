@@ -1,6 +1,6 @@
 # LivingEarth Wallpaper
 
-[下载最新 Windows 版](https://github.com/suika3733/LivingEarth-Wallpaper/releases/latest) · [更新说明](RELEASE_NOTES.md)
+[官方网站](https://realearth.online/) · [下载最新 Windows 版](https://github.com/suika3733/LivingEarth-Wallpaper/releases/latest) · [更新说明](RELEASE_NOTES.md)
 
 首次升级到 v1.1.0 后请点一次「设为壁纸」指定后台同步来源。切换页面不会改变桌面来源。全局「自动更新壁纸」控制桌面写入，卫星和太阳页面的「自动刷新」分别控制该来源的预览刷新和自动同步。仅查看影像不会自动替换桌面。
 

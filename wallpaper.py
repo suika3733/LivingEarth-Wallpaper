@@ -1,6 +1,8 @@
 """Windows 壁纸设置 - 支持壁纸样式控制和图片水印"""
 import ctypes
 import logging
+import os
+import re
 import shutil
 import winreg
 from pathlib import Path
@@ -12,25 +14,76 @@ logger = logging.getLogger(__name__)
 _WATERMARK_DIR = Path.home() / ".nasa_wallpaper" / "watermarked"
 _WATERMARK_DIR.mkdir(parents=True, exist_ok=True)
 
-# 水印字体查找（按优先级）
-_WATERMARK_FONTS = [
-    "C:/Windows/Fonts/msyh.ttc",     # 微软雅黑
-    "C:/Windows/Fonts/simhei.ttf",   # 黑体
-    "C:/Windows/Fonts/arial.ttf",    # Arial
-    "Microsoft YaHei",
-    "SimHei",
-    "Arial",
-]
+# 仅使用系统字体。英文和中文分别选字，避免英文字体缺少汉字。
+_FONT_DIR = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+_CJK = ("msyh.ttc", "simhei.ttf", "simsun.ttc")
+_DISPLAY = ("bahnschrift.ttf", "segoeuib.ttf", "arialbd.ttf")
+_MONO = ("CascadiaMono.ttf", "consola.ttf", "cour.ttf")
 
 
-def _get_watermark_font(size: int) -> ImageFont.FreeTypeFont:
-    """获取可用的中文字体"""
-    for name in _WATERMARK_FONTS:
+def _font(names, size):
+    for name in names:
         try:
-            return ImageFont.truetype(name, size)
-        except (OSError, IOError):
+            return ImageFont.truetype(str(_FONT_DIR / name), size)
+        except OSError:
             continue
-    return ImageFont.load_default()
+    return ImageFont.load_default(size=size)
+
+
+def _label_lines(source, info, size):
+    """按字体分段，所有字符以基线对齐。"""
+    title = re.sub(r"^来源[:：]\s*", "", source).strip() or source
+    code = _font(_DISPLAY + _CJK, size)
+    zh = _font(("msyhbd.ttc",) + _CJK, round(size * .79))
+    small = max(10, round(size * .70))
+    mono, detail = _font(_MONO + _CJK, small), _font(_CJK, small)
+    lines = []
+    for label, latin, chinese, color in (
+        (title, code, zh, "#F0FAFF"),
+        (info, mono, detail, "#BCD5EA"),
+    ):
+        if not label:
+            continue
+        runs = []
+        for part in re.findall(r"[ -~]+|[^ -~]+", label):
+            face = latin if part.isascii() else chinese
+            runs.append((part, face, color))
+        lines.append(runs)
+    return lines
+
+
+def _watermark_badge(source, info, size, max_width):
+    pad, gap = round(size * .70), round(size * .36)
+    inset = pad * 2
+    rows = []
+    y = pad
+    width = 0
+    for runs in _label_lines(source, info, size):
+        boxes = [font.getbbox(text, anchor="ls") for text, font, _ in runs]
+        top, bottom = min(b[1] for b in boxes), max(b[3] for b in boxes)
+        x = inset
+        for text, font, color in runs:
+            # 卫星代号略微拉开字距；时间仍按等宽字体的原始字距绘制。
+            if y == pad and text.isascii():
+                for char in text:
+                    rows.append(((x, y - top), char, font, "#95EEFF"))
+                    x += font.getlength(char) + size * .06
+            else:
+                rows.append(((x, y - top), text, font, color))
+                x += font.getlength(text)
+        width = max(width, round(x) + pad)
+        y += bottom - top + gap
+    height = y - gap + pad
+    badge = Image.new("RGBA", (width, height))
+    draw = ImageDraw.Draw(badge)
+    draw.rounded_rectangle((0, 0, width - 1, height - 1), round(size * .32),
+                           fill=(4, 14, 27, 196), outline=(95, 169, 207, 112))
+    draw.line((pad, pad, pad, height - pad), fill="#54DFF5", width=max(2, size // 9))
+    for pos, text, font, color in rows:
+        draw.text(pos, text, font=font, fill=color, anchor="ls")
+    if width > max_width:
+        badge.thumbnail((max_width, height), Image.Resampling.LANCZOS)
+    return badge
 
 
 def watermark_image(
@@ -39,7 +92,7 @@ def watermark_image(
     right_text: str | None = None,
     output_key: str | None = None,
 ) -> str:
-    """在图片右下角空白区域添加半透明水印标注（角标风格），保存到缓存目录
+    """在图片右上角添加半透明水印标注（角标风格），保存到缓存目录
 
     Args:
         image_path: 原始图片路径
@@ -58,81 +111,11 @@ def watermark_image(
         img = Image.open(image_path).convert("RGBA")
         iw, ih = img.size
 
-        # 字体大小：基于图片尺寸自适应
-        base_size = max(14, min(28, int(min(iw, ih) * 0.022)))
-        font_main = _get_watermark_font(base_size)
-        font_sub = _get_watermark_font(max(10, base_size - 4))
-
-        # 文字尺寸测量
-        draw_tmp = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-        l_bbox = draw_tmp.textbbox((0, 0), left_text, font=font_main)
-        lw = l_bbox[2] - l_bbox[0]
-        lh = l_bbox[3] - l_bbox[1]
-
-        text_w = lw
-        text_h = lh
-        has_sub = False
-        if right_text:
-            has_sub = True
-            r_bbox = draw_tmp.textbbox((0, 0), right_text, font=font_sub)
-            rw = r_bbox[2] - r_bbox[0]
-            rh = r_bbox[3] - r_bbox[1]
-            text_w = max(lw, rw)
-            text_h = lh + 2 + rh
-
-        # 角标尺寸和位置：放在右上角空白区域（避免被 Windows 任务栏遮挡）
-        padding_x = int(iw * 0.025)
-        padding_y = int(ih * 0.015)
-        badge_w = text_w + padding_x * 2
-        badge_h = text_h + padding_y * 2
-        badge_x = iw - badge_w - padding_x  # 靠右
-        badge_y = padding_y  # 靠顶（任务栏通常在底部）
-
-        # 创建半透明覆盖层
-        overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        draw = ImageDraw.Draw(overlay)
-
-        # 圆角矩形背景：半透明深色
-        radius = 10
-        bg_alpha = 140
-        # 用多边形画圆角背景
-        draw.rounded_rectangle(
-            [badge_x, badge_y, badge_x + badge_w, badge_y + badge_h],
-            radius=radius,
-            fill=(8, 12, 22, bg_alpha),
-        )
-
-        # 细边框
-        draw.rounded_rectangle(
-            [badge_x, badge_y, badge_x + badge_w, badge_y + badge_h],
-            radius=radius,
-            outline=(100, 160, 220, 80),
-            width=1,
-        )
-
-        # 第一行文字（来源）
-        text_x = badge_x + padding_x
-        text_y = badge_y + padding_y
-        draw.text(
-            (text_x, text_y),
-            left_text,
-            fill=(220, 230, 250, 230),
-            font=font_main,
-        )
-
-        # 第二行文字（时间/信息）
-        if has_sub:
-            text_y2 = text_y + lh + 2
-            draw.text(
-                (text_x, text_y2),
-                right_text,
-                fill=(140, 165, 200, 200),
-                font=font_sub,
-            )
-
-        # 合成并保存
-        result = Image.alpha_composite(img, overlay).convert("RGB")
-        result.save(str(output_path), "JPEG", quality=92)
+        size = max(15, min(64, round(min(iw, ih) * .021)))
+        margin = round(min(iw, ih) * .021)
+        badge = _watermark_badge(left_text, right_text, size, max(1, iw - 2 * margin))
+        img.alpha_composite(badge, (iw - badge.width - margin, margin))
+        img.convert("RGB").save(str(output_path), "JPEG", quality=94, subsampling=0)
 
         logger.info(f"Watermarked: {output_path}")
         return str(output_path)

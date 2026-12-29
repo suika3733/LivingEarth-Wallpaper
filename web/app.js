@@ -800,6 +800,14 @@
 
     // 侧边栏
     $("btn-settings").onclick = () => openModal("settings-modal");
+    $("btn-website").onclick = async () => {
+      try {
+        if ((await api().open_website()).ok) return;
+      } catch {
+        // 浏览器未关联或窗口桥接尚未就绪。
+      }
+      setStatus("无法打开默认浏览器，请访问 https://realearth.online/", false);
+    };
     $("btn-help").onclick = () => openModal("help-modal");
 
     // APOD

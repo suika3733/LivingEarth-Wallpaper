@@ -1,8 +1,11 @@
-LivingEarth Wallpaper v1.1.1 - 使用说明
+LivingEarth Wallpaper v1.1.2 - 使用说明
 ========================================
 
 【简介】
 多数据源桌面壁纸软件，支持 NASA 每日天文图片、多颗地球静止卫星实时影像和太阳观测图像。
+
+【官方网站】
+点击左下角「访问官网」，即可用默认浏览器打开 https://realearth.online/ 。
 
 【启动方式】
 双击 LivingEarth-Wallpaper.exe 即可启动，无需安装 Python。

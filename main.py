@@ -36,6 +36,14 @@ class Api:
     def get_initial_state(self):
         return self._backend.get_initial_state()
 
+    def open_website(self):
+        """只打开固定的官网地址，不接受来自网页的路径或命令。"""
+        try:
+            os.startfile("https://realearth.online/")
+        except OSError:
+            return {"ok": False}
+        return {"ok": True}
+
     # ---- 面板/APOD ----
     def set_source(self, source):
         return self._backend.set_source(source)
