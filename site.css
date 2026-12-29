@@ -84,7 +84,7 @@ section{padding:62px 0}.feature h2{text-align:center;margin-bottom:30px}.modes{w
 .contact p{max-width:27em}
 .contact .notes{display:inline-block;margin-top:22px;color:var(--cyan)}
 .wechat-code{flex:none;text-align:center;margin-right:10%}
-.wechat-code a{display:inline-block;border-radius:18px;padding:12px;background:white;box-shadow:0 10px 55px #007cdc24}
+.wechat-code span{display:inline-block;border-radius:18px;padding:12px;background:white;box-shadow:0 10px 55px #007cdc24}
 .wechat-code img{display:block;width:min(224px,68vw);height:auto;user-select:auto;-webkit-touch-callout:default}
 .wechat-code p{font-size:14px;margin-top:6px}
 @media(max-width:1050px){nav{gap:18px}.wechat-code{margin-right:3%}}
