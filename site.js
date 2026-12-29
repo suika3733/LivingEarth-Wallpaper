@@ -86,3 +86,18 @@ for (const b of buttons) b.onclick = () => {
   $("#screen").src = b.dataset.img;
   $("#screen").alt = b.firstChild.textContent+"功能界面";
 };
+$("#copy-wechat").onclick = async () => {
+  const id = $("#wechat-id");
+  const status = $("#copy-status");
+  try {
+    await navigator.clipboard.writeText(id.textContent);
+    status.textContent = "微信号已复制";
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(id);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    status.textContent = "已选中微信号，请手动复制";
+  }
+};

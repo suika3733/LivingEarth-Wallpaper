@@ -79,3 +79,24 @@ section{padding:62px 0}.feature h2{text-align:center;margin-bottom:30px}.modes{w
 .faq>div,figure{width:100%}summary{font-size:16px}footer{gap:14px}footer span{width:100%}}
 @media(max-width:380px){.brand span{display:none}}
 @media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}*{transition:none!important}}
+.contact{display:flex;align-items:center;justify-content:space-between;gap:40px;scroll-margin-top:24px}
+.contact h2{margin:12px 0 20px}
+.contact p{max-width:27em}
+.contact .notes{display:inline-block;margin-top:22px;color:var(--cyan)}
+.wechat-code{flex:none;text-align:center;margin-right:10%}
+.wechat-code a{display:inline-block;border-radius:18px;padding:12px;background:white;box-shadow:0 10px 55px #007cdc24}
+.wechat-code img{display:block;width:min(224px,68vw);height:auto;user-select:auto;-webkit-touch-callout:default}
+.wechat-code p{font-size:14px;margin-top:6px}
+@media(max-width:1050px){nav{gap:18px}.wechat-code{margin-right:3%}}
+@media(max-width:900px){nav a:not([href="#contact"]){display:none}nav{display:flex;margin-left:auto;margin-right:22px}}
+@media(max-width:760px){.contact{flex-direction:column;text-align:center}.wechat-code{margin:0}nav{font-size:14px;margin-right:14px}.brand span{display:none}}
+@media(max-width:390px){header .git{font-size:0;gap:0}.brand{font-size:16px}}
+.wechat-handle{margin-top:18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.wechat-handle code{user-select:all;font:18px Consolas,monospace;color:var(--cyan);overflow-wrap:anywhere}
+.wechat-handle button{border:1px solid #7ac6ff80;border-radius:8px;background:#75baff12;font-size:14px;padding:6px 14px}
+#copy-status{display:block;color:var(--cyan);font-size:14px}
+@media(max-width:760px){.wechat-handle{justify-content:center}}
+.wechat-handle>span{min-width:3em;color:var(--dim)}
+.wechat-handle>a{font:18px Consolas,monospace;letter-spacing:.03em;color:var(--cyan);border-bottom:1px solid #7ee2ff66}
+.wechat-handle>a:hover{color:white}
+@media(max-width:760px){.contact>div:first-child{max-width:100%}}
