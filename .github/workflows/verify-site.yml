@@ -1,0 +1,38 @@
+name: Verify realearth.online
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/verify-site.yml]
+
+permissions:
+  pages: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check GitHub Pages domain and certificate status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pages" \
+            --jq '{status,cname,https_enforced,certificate:.https_certificate.state}' || echo "::warning::Pages status unavailable"
+      - name: Check public DNS and HTTP status
+        run: |
+          getent ahostsv4 realearth.online | awk '{print $1}' | sort -u
+          curl -sS --max-time 15 -o /dev/null -w 'HTTP status %{http_code}\n' http://realearth.online/ || true
+      - name: Verify HTTPS home page, download link and assets
+        run: |
+          set -euo pipefail
+          site=https://realearth.online
+          page="$RUNNER_TEMP/realearth-home.html"
+          curl -fsS --retry 2 --max-time 20 "$site/" -o "$page"
+          grep -Fq 'LivingEarth Wallpaper' "$page"
+          grep -Fq 'https://github.com/suika3733/LivingEarth-Wallpaper/releases/latest/download/LivingEarth-Wallpaper.exe' "$page"
+          for asset in site.css site.js logo.png earth.webp earth.mp4 satellite.jpg timelapse.png apod.jpg sdo.jpg; do
+            test "$(curl -fsSI --max-time 15 -o /dev/null -w '%{http_code}' "$site/$asset")" = 200
+            echo "Verified $asset"
+          done
+          echo 'Verified https://realearth.online/ and Windows download link'
