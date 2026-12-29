@@ -164,20 +164,79 @@
     // 同步分段控件高亮
     syncSeg("sat-color-seg", st.sat_info && st.sat_info.color);
     syncSeg("sat-size-seg", String(st.sat_info && st.sat_info.size));
-    syncSeg("set-style-seg", st.settings && st.settings.wallpaper_style);
-    // 设置表单
-    if (st.settings) {
-      $("set-apikey").value = st.settings.api_key || "";
-      setSwitch("set-auto-update", st.settings.auto_update);
-      setSwitch("set-hd", st.settings.hd);
-      setSwitch("set-auto-start", st.settings.auto_start);
-      setSwitch("set-watermark", st.settings.watermark);
-      // 壁纸位置与大小
-      $("set-pos-x").value = st.settings.wallpaper_pos_x ?? 50;
-      $("set-pos-y").value = st.settings.wallpaper_pos_y ?? 50;
-      $("set-scale").value = st.settings.wallpaper_scale ?? 50;
-      updateWpPreview();
-    }
+    if (st.settings) renderSettings(st.settings);
+  }
+
+  function renderSettings(settings) {
+    state.settings = settings;
+    syncSeg("set-style-seg", settings.wallpaper_style);
+    $("set-apikey").value = settings.api_key || "";
+    setSwitch("set-auto-update", settings.auto_update);
+    setSwitch("set-hd", settings.hd);
+    setSwitch("set-auto-start", settings.auto_start);
+    setSwitch("set-watermark", settings.watermark);
+    // 壁纸位置与大小
+    $("set-pos-x").value = settings.wallpaper_pos_x ?? 50;
+    $("set-pos-y").value = settings.wallpaper_pos_y ?? 50;
+    $("set-scale").value = settings.wallpaper_scale ?? 50;
+    updateWpPreview();
+    $("wm-size").value = settings.watermark_size ?? 65;
+    $("wm-x").value = settings.watermark_x ?? 100;
+    $("wm-y").value = settings.watermark_y ?? 0;
+    updateWatermarkPreview();
+  }
+
+  function updateWatermarkPreview() {
+    $("wm-settings").hidden = $("set-watermark").dataset.on !== "true";
+    const [size, x, y] = ["wm-size", "wm-x", "wm-y"].map(id => {
+      $(id + "-val").textContent = $(id).value + "%";
+      return Number($(id).value);
+    });
+    const badge = $("wm-badge");
+    badge.style.fontSize = (size * .12) + "px";
+    badge.style.left = x + "%";
+    badge.style.top = y + "%";
+    badge.style.transform = "translate(-" + x + "%, -" + y + "%)";
+    document.querySelectorAll(".wm-anchors button").forEach(button => {
+      const selected = Number(button.dataset.x) === x && Number(button.dataset.y) === y;
+      button.setAttribute("aria-pressed", String(selected));
+    });
+  }
+
+  function bindWatermarkControls() {
+    const move = (x, y) => {
+      $("wm-x").value = x;
+      $("wm-y").value = y;
+      updateWatermarkPreview();
+    };
+    ["wm-size", "wm-x", "wm-y"].forEach(id => { $(id).oninput = updateWatermarkPreview; });
+    $("wm-reset").onclick = () => {
+      $("wm-size").value = 65;
+      move(100, 0);
+    };
+    document.querySelectorAll(".wm-anchors button").forEach(button => {
+      button.onclick = () => move(button.dataset.x, button.dataset.y);
+    });
+    const area = $("wm-area");
+    let dx, dy;
+    const drag = e => {
+      if (!area.hasPointerCapture(e.pointerId)) return;
+      const rect = area.getBoundingClientRect();
+      const badge = $("wm-badge").getBoundingClientRect();
+      const percent = (d, span) => Math.round(100 * d / Math.max(1, span));
+      move(percent(e.clientX - rect.left - dx, rect.width - badge.width),
+           percent(e.clientY - rect.top - dy, rect.height - badge.height));
+    };
+    area.onpointerdown = e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      const badge = $("wm-badge").getBoundingClientRect();
+      const inside = $("wm-badge").contains(e.target);
+      dx = inside ? e.clientX - badge.left : badge.width / 2;
+      dy = inside ? e.clientY - badge.top : badge.height / 2;
+      area.setPointerCapture(e.pointerId);
+      drag(e);
+    };
+    area.onpointermove = drag;
   }
 
   function syncSeg(id, val) {
@@ -799,7 +858,10 @@
     $("btn-close").onclick = () => openModal("close-modal");
 
     // 侧边栏
-    $("btn-settings").onclick = () => openModal("settings-modal");
+    $("btn-settings").onclick = () => {
+      if (state.settings) renderSettings(state.settings);
+      openModal("settings-modal");
+    };
     $("btn-website").onclick = async () => {
       try {
         if ((await api().open_website()).ok) return;
@@ -954,6 +1016,7 @@
 
     // 设置
     bindSeg("set-style-seg", null);
+    bindWatermarkControls();
     $("set-save").onclick = async () => {
       const style = activeVal("set-style-seg") || "fill";
       const s = {
@@ -965,16 +1028,24 @@
         auto_update: $("set-auto-update").dataset.on === "true",
         hd: $("set-hd").dataset.on === "true",
         watermark: $("set-watermark").dataset.on === "true",
+        watermark_size: Number($("wm-size").value),
+        watermark_x: Number($("wm-x").value),
+        watermark_y: Number($("wm-y").value),
         auto_start: $("set-auto-start").dataset.on === "true",
       };
       const r = await api().save_settings(s);
-      if (r.ok) closeModal("settings-modal");
+      if (r.ok) {
+        state.settings = s;
+        closeModal("settings-modal");
+      }
       else window.alert(r.msg || "设置保存失败");
     };
     // 设置开关
     ["set-auto-update", "set-hd", "set-auto-start", "set-watermark"].forEach((id) => {
-      $(id).onclick = () =>
-        ($(id).dataset.on = $(id).dataset.on === "true" ? "false" : "true");
+      $(id).onclick = () => {
+        setSwitch(id, $(id).dataset.on !== "true");
+        if (id === "set-watermark") updateWatermarkPreview();
+      };
     });
     // 壁纸位置滑块实时预览
     ["set-pos-x", "set-pos-y", "set-scale"].forEach((id) => {

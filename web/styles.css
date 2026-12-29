@@ -765,3 +765,27 @@ button.side-btn { border: 0; background: transparent; font-family: inherit; }
 .tl-cache-btns { display: flex; gap: 8px; }
 .tl-cache-btns .btn { flex: 1; padding-left: 6px; padding-right: 6px; }
 .tl-cache-btns .btn svg { width: 13px; height: 13px; }
+
+/* 水印设置：预览和位置滑块共用 0–100 的可移动范围。 */
+#settings-modal .modal-body > * { flex-shrink: 0; }
+#wm-settings[hidden] { display: none; }
+#wm-settings { gap: 12px; padding: 12px; background: var(--bg-card); border-radius: var(--r-lg); }
+.wm-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+#wm-reset, .wm-anchors button {
+  background: transparent; color: var(--text-secondary); border: 0; font: inherit;
+  font-size: 12px; cursor: pointer; border-radius: var(--r-sm); padding: 4px;
+}
+#wm-reset, .wm-anchors button:hover { color: var(--sat-light); }
+#wm-preview { background: radial-gradient(ellipse at center, #0a1a30, #03060c); }
+#wm-area { position: absolute; inset: 6px; touch-action: none; cursor: crosshair; }
+#wm-badge {
+  position: absolute; white-space: nowrap; border-left: 2px solid #54dff5; border-radius: 3px;
+  padding: .35em .65em; background: #040e1be6; color: #bcd5ea; line-height: 1.25;
+  font-family: var(--font-mono); cursor: grab; user-select: none;
+}
+#wm-badge strong { color: #95eeff; font-size: 1.2em; letter-spacing: .06em; }
+#wm-area:active, #wm-area:active #wm-badge { cursor: grabbing; }
+.wm-anchors { display: flex; gap: 4px; }
+.wm-anchors button { flex: 1; background: var(--bg-input); border: 1px solid transparent; }
+.wm-anchors button[aria-pressed=true] { background: #00b4d81c; border-color: #00b4d87a; color: #91edff; }
+#wm-settings .range:focus-visible { outline: 1px solid var(--sat-light); outline-offset: 5px; }

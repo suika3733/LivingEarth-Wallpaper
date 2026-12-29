@@ -60,6 +60,42 @@ class Fixes(unittest.TestCase):
         self.assertEqual(cfg["satellite_size"], 2200)
         self.assertEqual([cfg[f"k{i}"] for i in range(8)], list(range(8)))
 
+    def test_watermark_preferences_survive_restart_and_refresh(self):
+        app = backend.RealEarthBackend()
+        self.assertEqual(app.get_settings()["watermark_size"], 65)
+        options = {"watermark_size": 45, "watermark_x": 12, "watermark_y": 97}
+        self.assertTrue(app.save_settings(options)["ok"])
+        app = backend.RealEarthBackend()
+        for key, value in options.items():
+            self.assertEqual(app.get_settings()[key], value)
+        with patch.object(backend, "fetch_satellite_image", return_value=str(self.frame)), \
+             patch("wallpaper.set_wallpaper", return_value=True) as apply, \
+             patch("wallpaper.watermark_image", return_value="rendered.jpg") as mark:
+            app.fetch_satellite()
+            self.assertTrue(app.set_sat_wallpaper()["ok"])
+            self.assertEqual(mark.call_args.kwargs["settings"], options)
+            self.assertEqual(apply.call_args.kwargs["style"], "center")
+            app.save_settings({"watermark_size": 80})
+            app._refresh("sat")
+            self.assertEqual(mark.call_count, 2)
+            self.assertEqual(mark.call_args.kwargs["settings"], {**options, "watermark_size": 80})
+            app.save_settings({"watermark": False})
+            app._refresh("sat")
+            self.assertEqual(mark.call_count, 2)
+            self.assertEqual(apply.call_count, 3)
+            self.assertEqual(apply.call_args.args[0], str(self.frame))
+            self.assertEqual(app.get_settings()["watermark_y"], 97)
+
+    def test_watermark_invalid_config(self):
+        app = backend.RealEarthBackend()
+        app.save_settings({"watermark_size": None, "watermark_x": -1, "watermark_y": 220})
+        self.assertEqual(config.watermark_settings(config.load_config()),
+                         {"watermark_size": 65, "watermark_x": 0, "watermark_y": 100})
+        app.save_settings({"watermark_size": 500})
+        self.assertEqual(app.get_settings()["watermark_size"], 150)
+        app.save_settings({"watermark_size": 0})
+        self.assertEqual(app.get_settings()["watermark_size"], 40)
+
     def test_failed_write_preserves_config(self):
         config.update_config(satellite_size=540)
         with patch("storage.os.replace", side_effect=OSError("full")):
@@ -88,8 +124,8 @@ class Fixes(unittest.TestCase):
     def test_source_time_and_selection_invalidation(self):
         app = backend.RealEarthBackend()
         with patch.object(backend, "fetch_satellite_image", return_value=str(self.frame)), \
-             patch.object(backend, "set_wallpaper", return_value=True) as wallpaper, \
-             patch.object(backend, "watermark_image", return_value=str(self.frame)) as watermark:
+             patch("wallpaper.set_wallpaper", return_value=True) as wallpaper, \
+             patch("wallpaper.watermark_image", return_value=str(self.frame)) as watermark:
             result = app.fetch_satellite()
             expected = datetime(2026, 8, 24, 6, 40, tzinfo=timezone.utc).astimezone()
             self.assertIn(expected.strftime("%Y-%m-%d %H:%M"), result["meta"])
@@ -114,8 +150,8 @@ class Fixes(unittest.TestCase):
     def test_pinned_source_global_switch_and_restart(self):
         app = backend.RealEarthBackend()
         with patch.object(backend, "fetch_satellite_image", return_value=str(self.frame)) as get, \
-             patch.object(backend, "set_wallpaper", return_value=True) as wp, \
-             patch.object(backend, "watermark_image", return_value=str(self.frame)):
+             patch("wallpaper.set_wallpaper", return_value=True) as wp, \
+             patch("wallpaper.watermark_image", return_value=str(self.frame)):
             app.set_source("satellite")
             app._refresh("sat")
             wp.assert_not_called()

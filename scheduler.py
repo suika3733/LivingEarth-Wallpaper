@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from config import load_config, update_config, load_metadata, save_metadata
 from nasa_api import fetch_apod, download_image
 from categorizer import categorize_image
-from wallpaper import set_wallpaper, watermark_image
+from wallpaper import apply_wallpaper
 from providers import GEOSTATIONARY_SATELLITES, fetch_satellite_image, fetch_sdo_image
 from archive import archive_frame
 from providers.geostationary import observation_label
@@ -47,20 +47,14 @@ def check_and_update(apply=None) -> bool:
         logger.warning("Image download failed")
         return False
 
-    style = config.get("wallpaper_style", "fill")
-    px = config.get("wallpaper_pos_x", 50)
-    py = config.get("wallpaper_pos_y", 50)
-    sc = config.get("wallpaper_scale", 100)
     if apply:
         return apply(image, path)
-    wp_path = watermark_image(
-        path,
+    if apply_wallpaper(
+        path, image.date.replace("-", ""), config,
         left_text="来源: NASA 每日天文图片 (APOD)",
         right_text=f"拍摄: {image.date} | {image.title}",
         output_key=f"apod_{image.date}",
-    )
-    if set_wallpaper(wp_path, image.date.replace("-", ""), style=style,
-                     pos_x=px, pos_y=py, scale=sc):
+    ):
         update_config(last_update=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
         logger.info("Wallpaper updated")
         return True
@@ -75,10 +69,6 @@ def check_and_update_satellite() -> bool:
     color = config.get("satellite_color", "natural_color")
     size = config.get("satellite_size", 1080)
     name = GEOSTATIONARY_SATELLITES.get(sat, {}).get("name", sat)
-    style = config.get("wallpaper_style", "fill")
-    px = config.get("wallpaper_pos_x", 50)
-    py = config.get("wallpaper_pos_y", 50)
-    sc = config.get("wallpaper_scale", 100)
 
     logger.info(f"Satellite update: {sat} ({color}, {size}px)")
     path = fetch_satellite_image(satellite=sat, color=color, target_size=size)
@@ -93,12 +83,12 @@ def check_and_update_satellite() -> bool:
         pass
 
     now = datetime.now()
-    wp_path = watermark_image(path,
+    if apply_wallpaper(
+        path, f"sat_{sat}", config,
         left_text=f"来源: {name}",
         right_text=observation_label(path),
-        output_key=f"sat_{sat}")
-    if set_wallpaper(wp_path, f"sat_{sat}", style=style,
-                     pos_x=px, pos_y=py, scale=sc):
+        output_key=f"sat_{sat}",
+    ):
         update_config(last_sat_update=now.strftime("%Y-%m-%d %H:%M:%S"))
         logger.info(f"Satellite wallpaper updated: {name}")
         return True
@@ -109,10 +99,6 @@ def check_and_update_sdo() -> bool:
     """SDO 太阳图像更新"""
     config = load_config()
     band = config.get("sdo_band", "0304")
-    style = config.get("wallpaper_style", "fill")
-    px = config.get("wallpaper_pos_x", 50)
-    py = config.get("wallpaper_pos_y", 50)
-    sc = config.get("wallpaper_scale", 100)
     name = __import__("providers.sdo", fromlist=["SDO_BANDS"]).SDO_BANDS.get(band, {}).get("name", band)
 
     logger.info(f"SDO update: {band}")
@@ -122,12 +108,12 @@ def check_and_update_sdo() -> bool:
         return False
 
     now = datetime.now()
-    wp_path = watermark_image(path,
+    if apply_wallpaper(
+        path, f"sdo_{band}", config,
         left_text="来源: NASA SDO 太阳观测",
         right_text=f"波段: {name} | {now.strftime('%Y-%m-%d %H:%M')}",
-        output_key=f"sdo_{band}")
-    if set_wallpaper(wp_path, f"sdo_{band}", style=style,
-                     pos_x=px, pos_y=py, scale=sc):
+        output_key=f"sdo_{band}",
+    ):
         update_config(last_sdo_update=now.strftime("%Y-%m-%d %H:%M:%S"))
         logger.info(f"SDO wallpaper updated: {name}")
         return True

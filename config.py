@@ -4,7 +4,7 @@ import threading
 from storage import staged_file
 
 CONFIG_LOCK = threading.RLock()
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 from pathlib import Path
 
 APP_DIR = Path.home() / ".nasa_wallpaper"
@@ -17,6 +17,21 @@ EXPORT_DIR = APP_DIR / "export"         # 时间流逝：导出的 MP4/GIF 输�
 APOD_API_URL = "https://api.nasa.gov/planetary/apod"
 DEFAULT_API_KEY = "DEMO_KEY"
 
+WATERMARK_DEFAULTS = {"watermark_size": 65, "watermark_x": 100, "watermark_y": 0}
+
+
+def watermark_settings(values):
+    """水印大小与位置均为百分比。缺失或无效时只重置对应字段。"""
+    result = {}
+    for key, default in WATERMARK_DEFAULTS.items():
+        low, high = (40, 150) if key == "watermark_size" else (0, 100)
+        try:
+            result[key] = max(low, min(high, int(values.get(key, default))))
+        except (ValueError, TypeError, OverflowError):
+            result[key] = default
+    return result
+
+
 DEFAULT_CONFIG = {
     "api_key": DEFAULT_API_KEY,
     "selected_category": "all",
@@ -25,6 +40,7 @@ DEFAULT_CONFIG = {
     "last_update": "",
     "auto_start": False,
     "watermark": True,
+    **WATERMARK_DEFAULTS,
     "wallpaper_source": None,  # 只有明确应用后才开始同步桌面
     "wallpaper_options": {},
     "hd": True,

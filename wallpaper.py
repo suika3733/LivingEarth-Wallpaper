@@ -6,7 +6,9 @@ import re
 import shutil
 import winreg
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from config import watermark_settings
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +37,7 @@ def _label_lines(source, info, size):
     title = re.sub(r"^来源[:：]\s*", "", source).strip() or source
     code = _font(_DISPLAY + _CJK, size)
     zh = _font(("msyhbd.ttc",) + _CJK, round(size * .79))
-    small = max(10, round(size * .70))
+    small = max(7, round(size * .73))
     mono, detail = _font(_MONO + _CJK, small), _font(_CJK, small)
     lines = []
     for label, latin, chinese, color in (
@@ -91,31 +93,42 @@ def watermark_image(
     left_text: str,
     right_text: str | None = None,
     output_key: str | None = None,
+    *, settings=None, desktop=None,
 ) -> str:
-    """在图片右上角添加半透明水印标注（角标风格），保存到缓存目录
+    """在图片或最终桌面画布上添加半透明水印标注（角标风格），保存到缓存目录
 
     Args:
         image_path: 原始图片路径
         left_text: 第一行文字（来源信息，如 "NASA 每日天文图片"）
         right_text: 第二行文字（时间信息，如 "2026-08-11 | M31 仙女座星系"）
         output_key: 输出文件名键（不含扩展名）
+        settings: 水印大小和水平、垂直百分比
+        desktop: (样式, 水平, 垂直, 缩放)，为空时保持原图尺寸
 
     Returns:
         带水印的图片路径
     """
     output_path = _WATERMARK_DIR / f"{output_key or Path(image_path).stem}.jpg"
-    if output_path.exists():
-        output_path.unlink()
-
     try:
-        img = Image.open(image_path).convert("RGBA")
+        with Image.open(image_path) as source:
+            img = source.convert("RGB")
+        if desktop is not None:
+            img = _desktop_canvas(img, _get_screen_size(), *desktop)
+        options = watermark_settings(settings or {})
         iw, ih = img.size
-
-        size = max(15, min(64, round(min(iw, ih) * .021)))
-        margin = round(min(iw, ih) * .021)
-        badge = _watermark_badge(left_text, right_text, size, max(1, iw - 2 * margin))
-        img.alpha_composite(badge, (iw - badge.width - margin, margin))
-        img.convert("RGB").save(str(output_path), "JPEG", quality=94, subsampling=0)
+        unit = min(iw, ih) * .021
+        size = max(15, min(64, unit)) * options["watermark_size"] / 100
+        x0, y0, x1, y1 = _work_area(iw, ih) if desktop else (0, 0, iw, ih)
+        margin = min(round(unit), (x1 - x0) // 4, (y1 - y0) // 4)
+        width, height = x1 - x0 - margin * 2, y1 - y0 - margin * 2
+        # 小号水印以两倍分辨率排版后缩小，避免小屏幕多个档位挤在同一字号。
+        badge = _watermark_badge(left_text, right_text, round(size * 2), width * 2)
+        badge.thumbnail((min(width, max(1, badge.width // 2)),
+                         min(height, max(1, badge.height // 2))), Image.Resampling.LANCZOS)
+        x = x0 + margin + round((width - badge.width) * options["watermark_x"] / 100)
+        y = y0 + margin + round((height - badge.height) * options["watermark_y"] / 100)
+        img.paste(badge, (x, y), badge)
+        img.save(str(output_path), "JPEG", quality=94, subsampling=0)
 
         logger.info(f"Watermarked: {output_path}")
         return str(output_path)
@@ -148,6 +161,65 @@ def _is_custom_position(pos_x: int, pos_y: int, scale: int) -> bool:
     return not (scale == 50 and pos_x == 50 and pos_y == 50)
 
 
+def _work_area(w, h):
+    """只在主屏可用区域定位水印，避开停靠在任意边的任务栏。"""
+    from ctypes.wintypes import RECT
+    rect = RECT()
+    try:
+        if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
+            if 0 <= rect.left < rect.right <= w and 0 <= rect.top < rect.bottom <= h:
+                return rect.left, rect.top, rect.right, rect.bottom
+    except (AttributeError, OSError):
+        pass
+    return 0, 0, w, h
+
+
+def _desktop_canvas(img, screen, style, pos_x, pos_y, scale):
+    """先按桌面样式裁剪、缩放或平铺图片，再叠加一次水印。"""
+    w, h = screen
+    custom = _is_custom_position(pos_x, pos_y, scale)
+    if not custom:
+        if style == "stretch":
+            return img.resize(screen, Image.Resampling.LANCZOS)
+        if style == "tile":
+            canvas = Image.new("RGB", screen)
+            canvas.paste(img)
+            # 倍增已铺好的区域，避免小图平铺时逐块循环数百万次。
+            tw, th = img.size
+            while tw < w:
+                canvas.paste(canvas.crop((0, 0, min(tw, w - tw), min(th, h))), (tw, 0))
+                tw *= 2
+            while th < h:
+                canvas.paste(canvas.crop((0, 0, w, min(th, h - th))), (0, th))
+                th *= 2
+            return canvas
+        if style == "fit":
+            img = ImageOps.contain(img, screen, Image.Resampling.LANCZOS)
+        elif style != "center":
+            return ImageOps.fit(img, screen, Image.Resampling.LANCZOS)
+    elif scale != 50:
+        dims = tuple(max(1, int(n * scale / 50)) for n in img.size)
+        img = img.resize(dims, Image.Resampling.LANCZOS)
+    canvas = Image.new("RGB", screen)
+    canvas.paste(img, (int((w - img.width) * pos_x / 100),
+                       int((h - img.height) * pos_y / 100)))
+    return canvas
+
+
+def apply_wallpaper(path, key, config, *, left_text, right_text, output_key):
+    layout = (config.get("wallpaper_style", "fill"), config.get("wallpaper_pos_x", 50),
+              config.get("wallpaper_pos_y", 50), config.get("wallpaper_scale", 50))
+    path = str(path)
+    if config.get("watermark", True):
+        marked = watermark_image(path, left_text=left_text, right_text=right_text,
+                                 output_key=output_key, desktop=layout,
+                                 settings=watermark_settings(config))
+        if marked != path:
+            # 已按屏幕分辨率合成，防止 Windows 再次裁剪或平铺水印。
+            return set_wallpaper(marked, key, style="center")
+    return set_wallpaper(path, key, *layout)
+
+
 def compose_wallpaper(image_path: str, pos_x: int = 50, pos_y: int = 50,
                       scale: int = 50) -> str | None:
     """根据位置和缩放参数将图片合成到屏幕尺寸的黑色画布上
@@ -168,33 +240,7 @@ def compose_wallpaper(image_path: str, pos_x: int = 50, pos_y: int = 50,
         img = Image.open(image_path).convert("RGB")
         sw, sh = _get_screen_size()
 
-        # 缩放原图（50% = 原始大小）
-        orig_w, orig_h = img.size
-        factor = scale / 50.0
-        new_w = max(1, int(orig_w * factor))
-        new_h = max(1, int(orig_h * factor))
-        if factor != 1.0:
-            img = img.resize((new_w, new_h), Image.LANCZOS)
-
-        # 创建黑色画布
-        canvas = Image.new("RGB", (sw, sh), (0, 0, 0))
-
-        # 计算贴图位置：按百分比在可用空间内定位
-        paste_x = int((sw - new_w) * pos_x / 100)
-        paste_y = int((sh - new_h) * pos_y / 100)
-
-        # 图片可能大于画布，超出部分裁剪
-        src_x0 = max(0, -paste_x)
-        src_y0 = max(0, -paste_y)
-        dst_x0 = max(0, paste_x)
-        dst_y0 = max(0, paste_y)
-        copy_w = min(new_w - src_x0, sw - dst_x0)
-        copy_h = min(new_h - src_y0, sh - dst_y0)
-
-        if copy_w > 0 and copy_h > 0:
-            crop = img.crop((src_x0, src_y0, src_x0 + copy_w, src_y0 + copy_h))
-            canvas.paste(crop, (dst_x0, dst_y0))
-
+        canvas = _desktop_canvas(img, (sw, sh), "center", pos_x, pos_y, scale)
         output = _COMPOSED_DIR / f"composed_{Path(image_path).stem}.jpg"
         canvas.save(str(output), "JPEG", quality=92)
         logger.info(f"Composed wallpaper: {output} (pos={pos_x},{pos_y} scale={scale})")

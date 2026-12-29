@@ -501,6 +501,42 @@
           <label>壁纸显示来源和时间</label>
           <div class="switch" id="set-watermark" data-on="true"><span class="switch-knob"></span></div>
         </div>
+        <div id="wm-settings" class="form-row">
+          <div class="wm-head">
+            <span>水印大小与位置</span>
+            <button type="button" id="wm-reset">恢复默认</button>
+          </div>
+          <div id="wm-preview" class="wp-preview" aria-hidden="true">
+            <div class="wp-preview-img"></div>
+            <div class="wp-preview-cross"></div>
+            <div id="wm-area">
+              <div id="wm-badge"><strong>GK2A</strong><br>15:10 UTC+08</div>
+            </div>
+          </div>
+          <div class="wm-anchors" role="group" aria-label="快速定位水印">
+            <button type="button" data-x="0" data-y="0">左上</button>
+            <button type="button" data-x="100" data-y="0">右上</button>
+            <button type="button" data-x="50" data-y="50">居中</button>
+            <button type="button" data-x="0" data-y="100">左下</button>
+            <button type="button" data-x="100" data-y="100">右下</button>
+          </div>
+          <div class="slider-row">
+            <label class="slider-label" for="wm-size">大小</label>
+            <input type="range" class="range" id="wm-size" min="40" max="150" value="65" />
+            <output class="slider-val" for="wm-size" id="wm-size-val">65%</output>
+          </div>
+          <div class="slider-row">
+            <label class="slider-label" for="wm-x">水平</label>
+            <input type="range" class="range" id="wm-x" min="0" max="100" value="100" />
+            <output class="slider-val" for="wm-x" id="wm-x-val">100%</output>
+          </div>
+          <div class="slider-row">
+            <label class="slider-label" for="wm-y">垂直</label>
+            <input type="range" class="range" id="wm-y" min="0" max="100" value="0" />
+            <output class="slider-val" for="wm-y" id="wm-y-val">0%</output>
+          </div>
+          <div class="form-hint">可拖动示意图中的水印，或用滑块微调。保存后重新设为壁纸，或等待下次自动更新生效。</div>
+        </div>
         <div class="form-row toggle-row">
           <label>登录 Windows 时启动并收至托盘</label>
           <div class="switch" id="set-auto-start" data-on="false"><span class="switch-knob"></span></div>

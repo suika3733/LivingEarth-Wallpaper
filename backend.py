@@ -17,12 +17,12 @@ from pathlib import Path
 from PIL import Image
 
 from config import (
-    APP_VERSION, load_config, update_config, load_metadata, save_metadata,
+    APP_VERSION, watermark_settings, load_config, update_config, load_metadata, save_metadata,
     IMAGE_CACHE_DIR, TIMELAPSE_DIR, EXPORT_DIR, DEFAULT_API_KEY, ALL_CATEGORY,
 )
 from nasa_api import fetch_apod_range, download_image, ApodImage
 from categorizer import categorize_image, get_category_name, get_all_category_keys
-from wallpaper import set_wallpaper, watermark_image
+from wallpaper import apply_wallpaper
 from scheduler import RefreshLoop, check_and_update
 from providers.geostationary import observation_label, observation_time, _calc_scale
 from startup import set_startup
@@ -98,9 +98,6 @@ class RealEarthBackend:
     def _save(self, **changes):
         with self._lock:
             self.config = update_config(**changes)
-
-    def _mark(self, path, **kwargs):
-        return watermark_image(path, **kwargs) if self.config.get("watermark", True) else path
 
     def _pin(self, source, options, **extra):
         self._desktop_revision += 1
@@ -236,12 +233,10 @@ class RealEarthBackend:
         with self._lock:
             if revision is not None and not self._can_sync("apod", revision):
                 return False
-            style, px, py, sc = self._wp_params()
-            wp = self._mark(str(path), left_text="来源: NASA 每日天文图片 (APOD)",
-                            right_text=f"发布: {image.date} | {image.title}",
-                            output_key=f"apod_{image.date}")
-            if not set_wallpaper(wp, image.date.replace("-", ""), style=style,
-                                 pos_x=px, pos_y=py, scale=sc):
+            if not apply_wallpaper(path, image.date.replace("-", ""), self.config,
+                                   left_text="来源: NASA 每日天文图片 (APOD)",
+                                   right_text=f"发布: {image.date} | {image.title}",
+                                   output_key=f"apod_{image.date}"):
                 return False
             self._pin("apod", {}, last_update=datetime.now().isoformat())
             return True
@@ -449,10 +444,9 @@ class RealEarthBackend:
                     return {"ok": False, "msg": "请先获取当前选项的影像"}
             if not Path(frame["path"]).exists():
                 return {"ok": False, "msg": "请重新获取影像"}
-            style, px, py, sc = self._wp_params()
-            wp = self._mark(frame["path"], left_text="来源: " + frame["title"],
-                            right_text=frame["stamp"], output_key=frame["key"])
-            if not set_wallpaper(wp, frame["key"], style=style, pos_x=px, pos_y=py, scale=sc):
+            if not apply_wallpaper(frame["path"], frame["key"], self.config,
+                                   left_text="来源: " + frame["title"],
+                                   right_text=frame["stamp"], output_key=frame["key"]):
                 return {"ok": False, "msg": "壁纸设置失败"}
             if revision is None:
                 self._pin(source, frame["options"])
@@ -712,15 +706,6 @@ class RealEarthBackend:
         finally:
             self._eval_js(f"window.on{label}Refreshing(false)")
 
-    def _wp_params(self):
-        """获取壁纸设置参数元组 (style, pos_x, pos_y, scale)"""
-        return (
-            self.config.get("wallpaper_style", "fill"),
-            self.config.get("wallpaper_pos_x", 50),
-            self.config.get("wallpaper_pos_y", 50),
-            self.config.get("wallpaper_scale", 100),
-        )
-
     def get_settings(self):
         return {
             "api_key": self.config.get("api_key", DEFAULT_API_KEY),
@@ -732,11 +717,13 @@ class RealEarthBackend:
             "hd": self.config.get("hd", True),
             "auto_start": self.config.get("auto_start", False),
             "watermark": self.config.get("watermark", True),
+            **watermark_settings(self.config),
         }
 
     def save_settings(self, s):
         changes = self.get_settings()
         changes.update({key: s[key] for key in changes if key in s})
+        changes.update(watermark_settings(changes))
         changes["api_key"] = (changes["api_key"] or "").strip() or DEFAULT_API_KEY
         for key in ("wallpaper_pos_x", "wallpaper_pos_y", "wallpaper_scale"):
             changes[key] = max(0, min(100, int(changes[key])))

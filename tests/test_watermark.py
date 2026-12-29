@@ -33,3 +33,51 @@ class WatermarkTests(unittest.TestCase):
                 self.assertGreater(x, 900)
                 self.assertLess(bottom, 150)
             self.assertEqual(src.read_bytes(), original)
+
+    @patch("wallpaper._work_area", return_value=(0, 0, 1280, 670))
+    @patch("wallpaper._get_screen_size", return_value=(1280, 720))
+    def test_size_and_anchors_after_layout(self, screen, area):
+        with TemporaryDirectory() as tmp, patch.object(wallpaper, "_WATERMARK_DIR", Path(tmp)):
+            src = Path(tmp) / "square.png"
+            Image.new("RGB", (400, 400)).save(src)
+
+            def bounds(size=None, x=100, y=0, style="fill", scale=50):
+                settings = {"watermark_x": x, "watermark_y": y}
+                if size is not None:
+                    settings["watermark_size"] = size
+                path = wallpaper.watermark_image(str(src), "GK2A (韩国)", "观测 15:10",
+                                                 settings=settings, desktop=(style, 50, 50, scale))
+                with Image.open(path) as image:
+                    self.assertEqual(image.size, (1280, 720))
+                    return image.convert("L").point(lambda v: 255 if v > 50 else 0).getbbox()
+
+            widths = []
+            for size in (40, None, 100, 150):
+                left, top, right, bottom = bounds(size)
+                self.assertGreater(left, 900)
+                self.assertLess(bottom, 140)
+                widths.append(right - left)
+            self.assertTrue(all(a < b for a, b in zip(widths, widths[1:])))
+            for style in ("fill", "center", "tile", "fit", "stretch"):
+                with self.subTest(style=style):
+                    left, top, right, bottom = bounds(x=0, y=100, style=style)
+                    self.assertLess(right, 300)
+                    self.assertGreater(top, 540)
+                    self.assertLess(bottom, 670)
+            left, top, right, bottom = bounds(x=50, y=50, scale=90)
+            self.assertAlmostEqual((left + right) / 2, 640, delta=10)
+            self.assertAlmostEqual((top + bottom) / 2, 335, delta=10)
+
+    def test_wallpaper_styles_and_custom_offset(self):
+        source = Image.new("RGB", (3, 3), "red")
+        source.putpixel((0, 0), (0, 255, 0))
+        tile = wallpaper._desktop_canvas(source, (11, 8), "tile", 50, 50, 50)
+        for x in range(11):
+            for y in range(8):
+                self.assertEqual(tile.getpixel((x, y)), source.getpixel((x % 3, y % 3)))
+        custom = wallpaper._desktop_canvas(source, (11, 8), "fill", 100, 0, 50)
+        self.assertEqual(custom.getpixel((8, 0)), (0, 255, 0))
+        self.assertEqual(custom.getpixel((0, 0)), (0, 0, 0))
+        fit = wallpaper._desktop_canvas(source, (11, 8), "fit", 50, 50, 50)
+        self.assertEqual(fit.getpixel((0, 0)), (0, 0, 0))
+        self.assertEqual(fit.getpixel((6, 6)), (255, 0, 0))
