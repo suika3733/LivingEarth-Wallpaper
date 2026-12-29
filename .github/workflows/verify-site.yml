@@ -22,7 +22,17 @@ jobs:
       - name: Check public DNS and HTTP status
         run: |
           getent ahostsv4 realearth.online | awk '{print $1}' | sort -u
-          curl -sS --max-time 15 -o /dev/null -w 'HTTP status %{http_code}\n' http://realearth.online/ || true
+          page="$RUNNER_TEMP/realearth-http.html"
+          code=$(curl -sS --max-time 15 -o "$page" -w '%{http_code}' http://realearth.online/ || true)
+          echo "HTTP status $code"
+          if [ "$code" = "200" ]; then
+            grep -Fq 'LivingEarth Wallpaper' "$page"
+            grep -Fq 'id="wechat-id"' "$page"
+            grep -Fq 'href="tel:' "$page"
+            curl -fsS --max-time 20 http://realearth.online/wechat.png -o "$RUNNER_TEMP/wechat.png"
+            echo "Verified HTTP home page and contact links"
+            sha256sum "$RUNNER_TEMP/wechat.png"
+          fi
       - name: Verify HTTPS home page, download link and assets
         run: |
           set -euo pipefail
@@ -31,7 +41,9 @@ jobs:
           curl -fsS --retry 2 --max-time 20 "$site/" -o "$page"
           grep -Fq 'LivingEarth Wallpaper' "$page"
           grep -Fq 'https://github.com/suika3733/LivingEarth-Wallpaper/releases/latest/download/LivingEarth-Wallpaper.exe' "$page"
-          for asset in site.css site.js logo.png earth.webp earth.mp4 satellite.jpg timelapse.png apod.jpg sdo.jpg; do
+          grep -Fq 'id="wechat-id"' "$page"
+          grep -Fq 'href="tel:' "$page"
+          for asset in wechat.png site.css site.js logo.png earth.webp earth.mp4 satellite.jpg timelapse.png apod.jpg sdo.jpg; do
             test "$(curl -fsSI --max-time 15 -o /dev/null -w '%{http_code}' "$site/$asset")" = 200
             echo "Verified $asset"
           done
