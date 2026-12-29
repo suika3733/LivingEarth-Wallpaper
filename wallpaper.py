@@ -174,9 +174,41 @@ def _work_area(w, h):
     return 0, 0, w, h
 
 
-def _desktop_canvas(img, screen, style, pos_x, pos_y, scale):
+def layout_settings(cfg):
+    def number(key, low, high, default):
+        try:
+            return max(low, min(high, int(cfg.get(key, default))))
+        except (TypeError, ValueError, OverflowError):
+            return default
+    return {"desktop_zoom": number("desktop_zoom", 20, 300, 100),
+            "desktop_x": number("desktop_x", -50, 50, 0),
+            "desktop_y": number("desktop_y", -50, 50, 0)}
+
+
+def _place_image(img, screen, style, x, y, zoom):
+    """以屏幕中心为原点，平移量按屏幕宽高计算。只渲染可见区域。"""
+    w, h = screen
+    factor = (min if style == "fit" else max)(w / img.width, h / img.height)
+    bw, bh = screen if style == "stretch" else (img.width * factor, img.height * factor)
+    tw, th = bw * zoom / 100, bh * zoom / 100
+    left = w * (.5 + x / 100) - tw / 2
+    top = h * (.5 + y / 100) - th / 2
+    sx, sy = img.width / tw, img.height / th
+    if left >= 0 and top >= 0 and tw <= w and th <= h:
+        canvas = Image.new("RGB", screen)
+        canvas.paste(img.resize((max(1, round(tw)), max(1, round(th))),
+                                Image.Resampling.LANCZOS), (round(left), round(top)))
+        return canvas
+    return img.transform(screen, Image.Transform.AFFINE,
+                         (sx, 0, -left * sx, 0, sy, -top * sy),
+                         Image.Resampling.BICUBIC, fillcolor="black")
+
+
+def _desktop_canvas(img, screen, style, pos_x, pos_y, scale, relative=False):
     """先按桌面样式裁剪、缩放或平铺图片，再叠加一次水印。"""
     w, h = screen
+    if relative and style in ("fit", "fill", "stretch"):
+        return _place_image(img, screen, style, pos_x, pos_y, scale)
     custom = _is_custom_position(pos_x, pos_y, scale)
     if not custom:
         if style == "stretch":
@@ -210,6 +242,13 @@ def apply_wallpaper(path, key, config, *, left_text, right_text, output_key):
     layout = (config.get("wallpaper_style", "fill"), config.get("wallpaper_pos_x", 50),
               config.get("wallpaper_pos_y", 50), config.get("wallpaper_scale", 50))
     path = str(path)
+    if config.get("desktop_layout_v2"):
+        values = layout_settings(config)
+        if layout[0] in ("center", "tile"):
+            layout = (layout[0], 50, 50, 50)
+        else:
+            layout = (layout[0], values["desktop_x"], values["desktop_y"],
+                      values["desktop_zoom"], True)
     if config.get("watermark", True):
         marked = watermark_image(path, left_text=left_text, right_text=right_text,
                                  output_key=output_key, desktop=layout,
@@ -217,6 +256,16 @@ def apply_wallpaper(path, key, config, *, left_text, right_text, output_key):
         if marked != path:
             # 已按屏幕分辨率合成，防止 Windows 再次裁剪或平铺水印。
             return set_wallpaper(marked, key, style="center")
+    if len(layout) == 5:
+        try:
+            with Image.open(path) as original:
+                canvas = _desktop_canvas(original.convert("RGB"), _get_screen_size(), *layout)
+            output = _COMPOSED_DIR / f"layout_{key}.jpg"
+            canvas.save(output, quality=94, subsampling=0)
+            return set_wallpaper(str(output), key, style="center")
+        except (OSError, ValueError):
+            logger.exception("Desktop layout failed")
+            return False
     return set_wallpaper(path, key, *layout)
 
 

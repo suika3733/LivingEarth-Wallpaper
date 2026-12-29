@@ -164,6 +164,7 @@
     // 同步分段控件高亮
     syncSeg("sat-color-seg", st.sat_info && st.sat_info.color);
     syncSeg("sat-size-seg", String(st.sat_info && st.sat_info.size));
+    state.screen = st.screen_size;
     if (st.settings) renderSettings(st.settings);
   }
 
@@ -176,9 +177,12 @@
     setSwitch("set-auto-start", settings.auto_start);
     setSwitch("set-watermark", settings.watermark);
     // 壁纸位置与大小
-    $("set-pos-x").value = settings.wallpaper_pos_x ?? 50;
-    $("set-pos-y").value = settings.wallpaper_pos_y ?? 50;
-    $("set-scale").value = settings.wallpaper_scale ?? 50;
+    state.relative = !!settings.desktop_layout_v2;
+    state.legacy = !state.relative && [settings.wallpaper_pos_x, settings.wallpaper_pos_y,
+      settings.wallpaper_scale].some(v => v != null && v !== 50);
+    $("set-pos-x").value = settings.desktop_x ?? 0;
+    $("set-pos-y").value = settings.desktop_y ?? 0;
+    $("set-scale").value = settings.desktop_zoom ?? 100;
     updateWpPreview();
     $("wm-size").value = settings.watermark_size ?? 65;
     $("wm-x").value = settings.watermark_x ?? 100;
@@ -254,18 +258,73 @@
 
   // 更新壁纸位置预览框（实时反映滑块值）
   function updateWpPreview() {
-    const px = parseInt($("set-pos-x").value, 10);
-    const py = parseInt($("set-pos-y").value, 10);
-    const sc = parseInt($("set-scale").value, 10);
-    $("set-pos-x-val").textContent = px;
-    $("set-pos-y-val").textContent = py;
-    $("set-scale-val").textContent = sc + "%";
-    const img = $("wp-preview-img");
-    if (img) {
-      img.style.left = px + "%";
-      img.style.top = py + "%";
-      img.style.transform = "translate(-50%, -50%) scale(" + sc / 50 + ")";
-    }
+    const box = $("wp-preview"), img = $("wp-preview-img");
+    const mode = activeVal("set-style-seg") || "fill";
+    const fixed = mode === "center" || mode === "tile";
+    $("layout-controls").hidden = fixed;
+    $("wp-center").disabled = fixed;
+    box.style.cursor = fixed ? "default" : "grab";
+    const [w, h] = state.screen || [1920, 1080];
+    box.style.aspectRatio = w + " / " + h;
+    const key = {satellite:"sat", timelapse:"tl-frame"}[state.source] || state.source;
+    const source = $(key + "-img");
+    const ready = source && source.naturalWidth && source.naturalHeight;
+    const ratio = ready ? source.naturalWidth / source.naturalHeight : 1;
+    const [x, y, zoom] = ["set-pos-x", "set-pos-y", "set-scale"].map(id => {
+      const value = Number($(id).value);
+      $(id + "-val").textContent = value + "%";
+      return value;
+    });
+    const factor = (mode === "fit" ? Math.min : Math.max)(w / ratio, h);
+    img.style.width = (mode === "stretch" ? zoom : zoom * factor * ratio / w) + "%";
+    img.style.height = (mode === "stretch" ? zoom : zoom * factor / h) + "%";
+    img.style.left = (50 + x) + "%";
+    img.style.top = (50 + y) + "%";
+    img.classList.toggle("sample", !ready);
+    img.style.backgroundImage = ready ? 'url("' + source.src + '")' : "";
+    box.hidden = fixed || state.legacy;
+    $("layout-note").textContent = state.legacy
+      ? "正在保留旧版位置。点击重置或调整布局即可使用新版预览。"
+      : fixed ? "原图居中和平铺使用固定布局。选「适应」「填充」或「拉伸」可自由调整。"
+      : (ready ? "当前图片" : "示意图") + " · 拖动画面移动，滚轮缩放。适应显示全图，填充铺满屏幕。";
+  }
+
+  function changeLayout() {
+    state.relative = true;
+    state.legacy = false;
+    updateWpPreview();
+  }
+
+  function bindLayout() {
+    const box = $("wp-preview");
+    let drag;
+    $("wp-center").onclick = () => {
+      $("set-pos-x").value = $("set-pos-y").value = 0;
+      changeLayout();
+    };
+    $("wp-reset").onclick = () => {
+      syncSeg("set-style-seg", "fit");
+      $("set-scale").value = 100;
+      $("wp-center").onclick();
+    };
+    box.onpointerdown = e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      box.setPointerCapture(e.pointerId);
+      drag = [e.clientX, e.clientY, Number($("set-pos-x").value), Number($("set-pos-y").value)];
+    };
+    box.onpointermove = e => {
+      if (!drag || !box.hasPointerCapture(e.pointerId)) return;
+      const [x,y,px,py] = drag;
+      $("set-pos-x").value = Math.round(px + 100 * (e.clientX - x) / box.clientWidth);
+      $("set-pos-y").value = Math.round(py + 100 * (e.clientY - y) / box.clientHeight);
+      changeLayout();
+    };
+    box.addEventListener("wheel", e => {
+      if (!e.deltaY || e.ctrlKey) return;
+      e.preventDefault();
+      $("set-scale").value = Number($("set-scale").value) - Math.sign(e.deltaY) * 5;
+      changeLayout();
+    }, {passive:false});
   }
 
   // ----------------------------------------------------------
@@ -1015,16 +1074,18 @@
     }
 
     // 设置
-    bindSeg("set-style-seg", null);
+    bindSeg("set-style-seg", changeLayout);
+    bindLayout();
     bindWatermarkControls();
     $("set-save").onclick = async () => {
       const style = activeVal("set-style-seg") || "fill";
       const s = {
         api_key: $("set-apikey").value,
         wallpaper_style: style,
-        wallpaper_pos_x: parseInt($("set-pos-x").value, 10),
-        wallpaper_pos_y: parseInt($("set-pos-y").value, 10),
-        wallpaper_scale: parseInt($("set-scale").value, 10),
+        desktop_layout_v2: state.relative,
+        desktop_x: Number($("set-pos-x").value),
+        desktop_y: Number($("set-pos-y").value),
+        desktop_zoom: Number($("set-scale").value),
         auto_update: $("set-auto-update").dataset.on === "true",
         hd: $("set-hd").dataset.on === "true",
         watermark: $("set-watermark").dataset.on === "true",
@@ -1035,7 +1096,7 @@
       };
       const r = await api().save_settings(s);
       if (r.ok) {
-        state.settings = s;
+        state.settings = { ...state.settings, ...s };
         closeModal("settings-modal");
       }
       else window.alert(r.msg || "设置保存失败");
@@ -1049,7 +1110,7 @@
     });
     // 壁纸位置滑块实时预览
     ["set-pos-x", "set-pos-y", "set-scale"].forEach((id) => {
-      $(id).oninput = updateWpPreview;
+      $(id).oninput = changeLayout;
     });
 
     // 关闭对话框

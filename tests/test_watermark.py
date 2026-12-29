@@ -81,3 +81,27 @@ class WatermarkTests(unittest.TestCase):
         fit = wallpaper._desktop_canvas(source, (11, 8), "fit", 50, 50, 50)
         self.assertEqual(fit.getpixel((0, 0)), (0, 0, 0))
         self.assertEqual(fit.getpixel((6, 6)), (255, 0, 0))
+
+    def test_relative_pan_and_zoom(self):
+        src = Image.new("RGB", (100, 100), "white")
+        def bounds(x, y, zoom, mode="fit"):
+            return wallpaper._desktop_canvas(src, (200, 100), mode, x, y, zoom, True).getbbox()
+        self.assertEqual(bounds(0, 0, 100), (50, 0, 150, 100))
+        self.assertEqual(bounds(0, 0, 100, "fill"), (0, 0, 200, 100))
+        self.assertEqual(bounds(10, 10, 50), (95, 35, 145, 85))
+        self.assertEqual(bounds(25, 0, 200), (50, 0, 200, 100))
+        self.assertEqual(bounds(-25, 0, 200), (0, 0, 150, 100))
+        self.assertEqual(wallpaper.layout_settings({"desktop_zoom": 0})["desktop_zoom"], 20)
+
+    def test_relative_layout_without_watermark(self):
+        with TemporaryDirectory() as tmp, patch.object(wallpaper, "_COMPOSED_DIR", Path(tmp)), \
+             patch.object(wallpaper, "_get_screen_size", return_value=(320, 180)), \
+             patch.object(wallpaper, "set_wallpaper", return_value=True) as apply:
+            src = Path(tmp) / "src.png"
+            Image.new("RGB", (50, 50), "white").save(src)
+            cfg = dict(watermark=False, desktop_layout_v2=True, desktop_zoom=50, wallpaper_style="fit")
+            wallpaper.apply_wallpaper(src, "demo", cfg, left_text="", right_text="", output_key="demo")
+            with Image.open(apply.call_args.args[0]) as out:
+                self.assertEqual(out.size, (320, 180))
+                self.assertLess(out.getpixel((90, 90))[0], 10)
+                self.assertGreater(out.getpixel((160, 90))[0], 245)

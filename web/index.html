@@ -465,29 +465,33 @@
           </div>
         </div>
         <div class="form-row">
-          <label>壁纸位置与大小</label>
+          <div class="wm-head"><label>壁纸位置与大小</label><div>
+            <button type="button" id="wp-center">居中</button>
+            <button type="button" id="wp-reset">重置</button>
+          </div></div>
           <div class="wp-preview" id="wp-preview">
-            <div class="wp-preview-img" id="wp-preview-img"></div>
+            <div id="wp-preview-img"></div>
             <div class="wp-preview-cross"></div>
           </div>
-          <div class="wp-sliders">
+          <div class="wp-sliders" id="layout-controls">
             <div class="slider-row">
-              <span class="slider-label">水平</span>
-              <input type="range" class="range" id="set-pos-x" min="0" max="100" value="50" />
-              <span class="slider-val" id="set-pos-x-val">50</span>
+              <label class="slider-label" for="set-scale">缩放</label>
+              <input class="range" type="range" id="set-scale" min="20" max="300" value="100" />
+              <output class="slider-val" id="set-scale-val" for="set-scale">100%</output>
             </div>
             <div class="slider-row">
-              <span class="slider-label">垂直</span>
-              <input type="range" class="range" id="set-pos-y" min="0" max="100" value="50" />
-              <span class="slider-val" id="set-pos-y-val">50</span>
+              <label class="slider-label" for="set-pos-x">水平</label>
+              <input class="range" type="range" id="set-pos-x" min="-50" max="50" value="0" />
+              <output class="slider-val" id="set-pos-x-val" for="set-pos-x">0%</output>
             </div>
             <div class="slider-row">
-              <span class="slider-label">缩放</span>
-              <input type="range" class="range" id="set-scale" min="0" max="100" value="50" />
-              <span class="slider-val" id="set-scale-val">50%</span>
+              <label class="slider-label" for="set-pos-y">垂直</label>
+              <input class="range" type="range" id="set-pos-y" min="-50" max="50" value="0" />
+              <output class="slider-val" id="set-pos-y-val" for="set-pos-y">0%</output>
             </div>
           </div>
-          <div class="form-hint">拖动滑块调整图片在桌面上的位置和大小，50/50/50% 为默认居中</div>
+          <div class="form-hint" id="layout-note"></div>
+          <div class="form-hint">保存后重新点击「设为壁纸」或等待自动更新。</div>
         </div>
         <div class="form-row toggle-row">
           <label>自动更新壁纸</label>

@@ -22,7 +22,7 @@ from config import (
 )
 from nasa_api import fetch_apod_range, download_image, ApodImage
 from categorizer import categorize_image, get_category_name, get_all_category_keys
-from wallpaper import apply_wallpaper
+from wallpaper import apply_wallpaper, layout_settings, _get_screen_size
 from scheduler import RefreshLoop, check_and_update
 from providers.geostationary import observation_label, observation_time, _calc_scale
 from startup import set_startup
@@ -718,12 +718,15 @@ class RealEarthBackend:
             "auto_start": self.config.get("auto_start", False),
             "watermark": self.config.get("watermark", True),
             **watermark_settings(self.config),
+            "desktop_layout_v2": bool(self.config.get("desktop_layout_v2")),
+            **layout_settings(self.config),
         }
 
     def save_settings(self, s):
         changes = self.get_settings()
         changes.update({key: s[key] for key in changes if key in s})
         changes.update(watermark_settings(changes))
+        changes.update(layout_settings(changes))
         changes["api_key"] = (changes["api_key"] or "").strip() or DEFAULT_API_KEY
         for key in ("wallpaper_pos_x", "wallpaper_pos_y", "wallpaper_scale"):
             changes[key] = max(0, min(100, int(changes[key])))
@@ -815,6 +818,7 @@ class RealEarthBackend:
             "sdo_bands": self.get_sdo_bands(),
             "sdo_info": self.get_sdo_band_info(),
             "settings": self.get_settings(),
+            "screen_size": _get_screen_size(),
             "status": self.get_status(),
             "sat_auto": self.sat_auto_refresh,
             "sdo_auto": self.sdo_auto_refresh,
