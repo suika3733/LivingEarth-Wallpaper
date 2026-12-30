@@ -1,0 +1,27 @@
+name: Check satellite timestamps
+on:
+  push:
+    branches: [diagnostics/gk2a-20261230]
+permissions: {}
+jobs:
+  timestamps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          python - <<'PY'
+          from urllib.request import urlopen
+          from concurrent.futures import ThreadPoolExecutor
+          from datetime import datetime,timezone
+          import json,time
+          print(datetime.now(timezone.utc))
+          def check(pair):
+              product,name=pair
+              try:
+                  with urlopen("https://rammb-slider.cira.colostate.edu/data/json/"+product+"/full_disk/natural_color/"+name,timeout=18) as r:
+                      ts=json.load(r)['timestamps_int']
+                      print(product,name,ts[:3],max(ts),r.headers.get('Age'),r.headers.get('Date'))
+              except Exception as e: print(product,name,str(e))
+          with ThreadPoolExecutor(4) as p:
+              list(p.map(check,[(sat,n) for sat in ['gk2a','himawari'] for n in ['latest_times.json','latest_times.json?t='+str(int(time.time())),'latest_times_5760.json']]))
+          PY
