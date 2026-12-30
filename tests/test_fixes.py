@@ -187,6 +187,46 @@ class Fixes(unittest.TestCase):
             self.assertFalse(app.fetch_sdo()["ok"])
             self.assertEqual(p.read_bytes(), before)
 
+    def test_gk2a_backup_and_recovery(self):
+        now = datetime.now(timezone.utc)
+        def code(minutes):
+            return int((now - timedelta(minutes=minutes)).strftime("%Y%m%d%H%M%S"))
+        def fetch():
+            return geo.fetch_satellite_image("gk2a", "natural_color", 2200, allow_backup=True)
+        with patch.object(geo, "_get_time_code") as index, \
+             patch.object(geo, "_fetch_and_compose", side_effect=lambda sat, *a, **kw: sat) as get:
+            index.side_effect = [(code(140), ""), (code(30), "")]
+            self.assertEqual(fetch(), "himawari")
+            self.assertEqual(get.call_args.args[1:3], ("natural_color", 2))
+            index.side_effect = [(code(35), "")]
+            self.assertEqual(fetch(), "gk2a")
+            index.side_effect = [(code(90), ""), (code(120), "")]
+            self.assertEqual(fetch(), "gk2a")
+            index.side_effect = [OSError(), (code(24), "")]
+            self.assertEqual(fetch(), "himawari")
+            index.side_effect = [(code(140), ""), (code(30), "")]
+            get.side_effect = [None, "primary"]
+            self.assertEqual(fetch(), "primary")
+            get.side_effect = lambda sat, *a, **kw: sat
+            index.side_effect = [(code(140), "")]
+            self.assertEqual(geo.fetch_satellite_image("gk2a", allow_backup=False), "gk2a")
+            self.assertEqual(geo.fetch_satellite_image("gk2a", time_code=code(140),
+                                                      allow_backup=True), "gk2a")
+
+    def test_backup_label_pinning_and_duplicates(self):
+        app = backend.RealEarthBackend()
+        app.set_satellite("gk2a")
+        with patch.object(backend, "fetch_satellite_image", return_value=str(self.frame)), \
+             patch.object(backend, "archive_frame") as archive_call, \
+             patch.object(backend, "apply_wallpaper", return_value=True) as apply:
+            self.assertIn("备用", app.fetch_satellite()["title"])
+            archive_call.assert_called_with("himawari", str(self.frame))
+            self.assertTrue(app.set_sat_wallpaper()["ok"])
+            self.assertEqual(app.config["wallpaper_options"]["satellite"], "gk2a")
+            app._refresh("sat")
+            apply.assert_called_once()
+            self.assertIn("备用", apply.call_args.kwargs["left_text"])
+
     def test_refresh_finishes_after_error(self):
         app = backend.RealEarthBackend()
         app._window = Mock()

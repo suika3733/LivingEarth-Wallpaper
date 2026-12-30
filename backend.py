@@ -58,6 +58,7 @@ class RealEarthBackend:
         self._requests = {"sat": 0, "sdo": 0}
         self._frames = {}
         self._desktop_revision = 0
+        self._last_sat = None
         self.metadata = load_metadata()
         self.images_by_cat = {}
         self.current_cat = ALL_CATEGORY
@@ -379,16 +380,20 @@ class RealEarthBackend:
 
     def _download(self, source, options, force=False):
         if source == "sat":
-            path = fetch_satellite_image(**options)
+            path = fetch_satellite_image(**options, allow_backup=self.config.get("gk2a_backup", True))
             if not path:
                 return None
-            sat = options["satellite"]
+            sat = Path(path).name.split("_", 1)[0]
+            if sat not in GEOSTATIONARY_SATELLITES:
+                sat = options["satellite"]
             name = GEOSTATIONARY_SATELLITES[sat]["name"]
+            if sat != options["satellite"]:
+                name = "Himawari (GK2A 备用)"
             stamp = observation_label(path)
             observed = observation_time(path)
             now = datetime.now().astimezone()
             delay = max(0, int((now - observed).total_seconds() / 60))
-            meta = f"{stamp} · 获取 {now:%H:%M} · 延迟 {delay} 分钟"
+            meta = f"{stamp} · 检查 {now:%H:%M} · {delay} 分钟前观测"
             archive_frame(sat, path)
             key = f"sat_{sat}"
         else:
@@ -416,13 +421,15 @@ class RealEarthBackend:
             with self._lock:
                 if request != self._requests[source]:
                     return {"ok": False, "msg": "已忽略过期请求"}
+                previous = self._frames.get(source)
+                same = source == "sat" and previous and previous["path"] == frame["path"]
                 self._frames[source] = frame
                 if source == "sat":
                     self.sat_image_path = frame["path"]
                 else:
                     self.sdo_image_path = frame["path"]
             return dict(ok=True, image=preview, title=frame["title"], meta=frame["meta"],
-                        status="已更新 · " + frame["title"])
+                        status=("暂无新观测 · " if same else "已更新 · ") + frame["title"])
         except Exception:
             logger.exception("获取失败 %s", source)
             return {"ok": False, "msg": "获取失败，已保留原图"}
@@ -444,12 +451,21 @@ class RealEarthBackend:
                     return {"ok": False, "msg": "请先获取当前选项的影像"}
             if not Path(frame["path"]).exists():
                 return {"ok": False, "msg": "请重新获取影像"}
+            if source == "sat":
+                observed = observation_time(frame["path"])
+                if revision is not None and self._last_sat:
+                    options, last, old_path, settings = self._last_sat
+                    if options == frame["options"] and settings == self.get_settings():
+                        if observed < last or (observed == last and old_path == frame["path"]):
+                            return {"ok": True, "msg": f"暂无更新，保留 {last:%H:%M} 观测的影像"}
             if not apply_wallpaper(frame["path"], frame["key"], self.config,
                                    left_text="来源: " + frame["title"],
                                    right_text=frame["stamp"], output_key=frame["key"]):
                 return {"ok": False, "msg": "壁纸设置失败"}
             if revision is None:
                 self._pin(source, frame["options"])
+            if source == "sat":
+                self._last_sat = (frame["options"].copy(), observed, frame["path"], self.get_settings())
             return {"ok": True, "msg": "壁纸已设置 · " + frame["title"]}
 
     def get_timelapse_overview(self):
@@ -717,6 +733,7 @@ class RealEarthBackend:
             "hd": self.config.get("hd", True),
             "auto_start": self.config.get("auto_start", False),
             "watermark": self.config.get("watermark", True),
+            "gk2a_backup": self.config.get("gk2a_backup", True),
             **watermark_settings(self.config),
             "desktop_layout_v2": bool(self.config.get("desktop_layout_v2")),
             **layout_settings(self.config),

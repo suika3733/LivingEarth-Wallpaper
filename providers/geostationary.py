@@ -55,9 +55,10 @@ SATELLITE_CACHE_DIR = IMAGE_CACHE_DIR / "satellite"
 def _get_time_code(satellite: str, color: str) -> tuple[int, str]:
     """获取最新可用时间戳"""
     url = f"{RAMMB_BASE}/data/json/{satellite}/full_disk/{color}/latest_times.json"
-    with urllib.request.urlopen(url, timeout=15) as f:
+    req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=15) as f:
         data = json.load(f)
-    latest = data["timestamps_int"][0]
+    latest = max(int(t) for t in data["timestamps_int"])
     date = datetime.datetime.strptime(str(latest), "%Y%m%d%H%M%S").strftime("%Y/%m/%d")
     return latest, date
 
@@ -167,6 +168,7 @@ def fetch_satellite_image(
     target_size: int = 1080,
     force: bool = False,
     time_code: int | None = None,
+    allow_backup: bool = False,
 ) -> str | None:
     """获取地球静止卫星合成图像
 
@@ -175,6 +177,7 @@ def fetch_satellite_image(
         color: 颜色模式 (natural_color / geocolor)
         target_size: 目标尺寸（像素），自动计算缩放级别
         force: 强制重新下载，忽略缓存
+        allow_backup: GK2A 停更时临时使用更新的向日葵影像，不影响历史补帧
         time_code: 指定时刻 (YYYYMMDDHHMMSS)；缺省 = 最新可用时刻
 
     Returns:
@@ -190,9 +193,38 @@ def fetch_satellite_image(
 
     try:
         scale = _calc_scale(satellite, target_size)
-        if time_code is None:
-            time_code, _date = _get_time_code(satellite, color)
-        return _fetch_and_compose(satellite, color, scale, time_code, force=force)
+        if time_code is not None:
+            return _fetch_and_compose(satellite, color, scale, time_code, force=force)
+        if satellite != "gk2a" or not allow_backup:
+            latest, _ = _get_time_code(satellite, color)
+            return _fetch_and_compose(satellite, color, scale, latest, force=force)
+
+        def latest_code(sat):
+            try:
+                return _get_time_code(sat, color)[0]
+            except Exception as exc:
+                logger.warning("无法读取 %s 时间列表: %s", sat, exc)
+                return None
+
+        def download(sat, code):
+            if code is None:
+                return None
+            try:
+                return _fetch_and_compose(sat, color, _calc_scale(sat, target_size),
+                                          code, force=force)
+            except Exception as exc:
+                logger.warning("%s 影像下载失败: %s", sat, exc)
+                return None
+
+        primary = latest_code("gk2a")
+        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
+        if primary is None or primary <= int(cutoff.strftime("%Y%m%d%H%M%S")):
+            backup = latest_code("himawari")
+            if backup and (primary is None or backup > primary):
+                result = download("himawari", backup)
+                if result:
+                    return result
+        return download("gk2a", primary)
     except Exception as e:
         logger.error(f"fetch_satellite_image error: {e}")
         return None
