@@ -1,0 +1,26 @@
+name: Verify imagery source
+on:
+  push:
+    branches: [diagnostics/global-fd]
+permissions: {}
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: pip install pillow requests
+      - shell: python
+        run: |
+          import requests,io,re,concurrent.futures as cf
+          from PIL import Image
+          def probe(u):
+           try:
+            r=requests.get(u,timeout=15)
+            v=r.text[:90] if not r.content.startswith((b'\xff\xd8',b'\x89PNG')) else Image.open(io.BytesIO(r.content)).size
+            if isinstance(v,str) and 'Index of' in r.text[:500]:v=re.findall('href="([^"]+)"',r.text)[-10:]
+            print("CHECK",u,r.status_code,r.headers.get("Last-Modified"),repr(v))
+           except Exception as e: print("CHECK",u,str(e)[:70])
+          urls=['https://cdn.star.nesdis.noaa.gov/GOES'+sat+'/ABI/FD/GEOCOLOR/'+p for sat in ['19','18'] for p in ['','1808x1808.jpg']]
+          urls+=['https://rammb-slider.cira.colostate.edu/data/json/'+sat+'/full_disk/'+c+'/latest_times.json' for sat in ['goes-19','goes-18','goes-16','meteosat-0deg','meteosat-9','meteosat-iodc','himawari','gk2a','fy-4b','mtg-i1'] for c in ['natural_color','geocolor']]
+          urls+=['https://www.hko.gov.hk/wxinfo/intersat/satellite/satpic_s.shtml','https://www.cwa.gov.tw/Data/satellite/LCC_VIS_TRGB_2750/LCC_VIS_TRGB_2750.jpg','https://www.weather.go.kr/w/image/sat/gk2a.do','https://cdn.star.nesdis.noaa.gov/','https://www.jma.go.jp/bosai/himawari/data/satimg/targetTimes_fd.json']
+          with cf.ThreadPoolExecutor(5) as pool:list(pool.map(probe,urls))
