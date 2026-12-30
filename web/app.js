@@ -174,6 +174,7 @@
     $("set-apikey").value = settings.api_key || "";
     setSwitch("set-auto-update", settings.auto_update);
     setSwitch("set-hd", settings.hd);
+    $("set-jma-product").value = settings.jma_product || "trm";
     setSwitch("set-jma", !!settings.jma_quicklook);
     setSwitch("set-gk2a-backup", settings.gk2a_backup !== false);
     setSwitch("set-auto-start", settings.auto_start);
@@ -347,7 +348,7 @@
     const tl = tlInitState();
     if (!ov) return;
     renderArchiveList(ov.archive_sats || []);
-    renderTlSatMenu();
+    renderTlSatMenu((ov.sats || []).some(s => s.id === "goes-16" && s.frames));
     $("tl-stat-frames").textContent = (ov.total_frames || 0) + " 帧";
     $("tl-stat-mb").textContent = (ov.total_mb || 0) + " MB";
     if (ov.cache_path) {
@@ -416,10 +417,12 @@
     }
   }
 
-  function renderTlSatMenu() {
+  function renderTlSatMenu(hasLegacy) {
     const menu = $("tl-sat-menu");
     menu.innerHTML = "";
-    (state.tlSats || []).forEach((s) => {
+    const choices = [...(state.tlSats || [])];
+    if (hasLegacy) choices.push({id: "goes-16", name: "GOES-16（历史）", color: "#8ba5be"});
+    choices.forEach((s) => {
       const opt = document.createElement("div");
       opt.className = "dropdown-option";
       opt.dataset.id = s.id;
@@ -1090,6 +1093,7 @@
         desktop_zoom: Number($("set-scale").value),
         auto_update: $("set-auto-update").dataset.on === "true",
         hd: $("set-hd").dataset.on === "true",
+        jma_product: $("set-jma-product").value,
         jma_quicklook: $("set-jma").dataset.on === "true",
         gk2a_backup: $("set-gk2a-backup").dataset.on === "true",
         watermark: $("set-watermark").dataset.on === "true",

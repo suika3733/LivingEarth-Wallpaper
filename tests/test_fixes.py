@@ -221,6 +221,54 @@ class Fixes(unittest.TestCase):
             self.assertEqual(geo.fetch_satellite_image("gk2a", time_code=code(140),
                                                       allow_backup=True), "gk2a")
 
+    def test_goes_migration(self):
+        config.save_config(dict(satellite_id="goes-16", wallpaper_options={"satellite":"goes-16"},
+                                timelapse_archive_sats=["goes-16", "goes-19"]))
+        migrated = config.load_config()
+        self.assertEqual(migrated["satellite_id"], "goes-19")
+        self.assertEqual(migrated["wallpaper_options"]["satellite"], "goes-19")
+        self.assertEqual(migrated["timelapse_archive_sats"], ["goes-19"])
+
+    def test_noaa_index_and_image(self):
+        with patch.object(geo.urllib.request, "urlopen") as request:
+            reply = request.return_value.__enter__.return_value
+            reply.read.return_value = (
+                b'<a href="20243662350_GOES19-ABI-FD-GEOCOLOR-678x678.jpg">'
+                b'<a href="20250010000_GOES19-ABI-FD-GEOCOLOR-5424x5424.jpg">'
+                b'<a href="20250010000_GOES18-ABI-FD-GEOCOLOR-678x678.jpg">')
+            code = geo._noaa_latest("goes-19", 540)[0]
+            self.assertEqual(code, 20241231235000)
+            data = io.BytesIO()
+            Image.new("RGB", (678, 678)).save(data, "JPEG")
+            reply.read.return_value = data.getvalue()
+            path = geo._noaa_image("goes-19", 540, code, False)
+            self.assertIn("20243662350_GOES19", request.call_args.args[0])
+            self.assertEqual(geo.satellite_frame_info(path, "goes-19")[2], "NOAA STAR")
+            with self.assertRaises(ValueError):
+                geo._noaa_image("goes-19", 1080, code, False)
+
+    def test_goes_routing(self):
+        with patch.object(geo, "_get_time_code", return_value=(20250101003021, "")), \
+             patch.object(geo, "_noaa_latest", return_value=(20250101004000, None)) as latest, \
+             patch.object(geo, "_noaa_image", return_value="noaa") as direct, \
+             patch.object(geo, "_fetch_and_compose", return_value="cira"):
+            self.assertEqual(geo.fetch_satellite_image("goes-18", "geocolor"), "noaa")
+            direct.side_effect = OSError("broken image")
+            self.assertEqual(geo.fetch_satellite_image("goes-19", "geocolor"), "cira")
+            latest.reset_mock()
+            geo.fetch_satellite_image("goes-19", "natural_color")
+            geo.fetch_satellite_image("goes-19", "geocolor", time_code=20250101003021)
+            latest.assert_not_called()
+
+    def test_jma_products(self):
+        data = io.BytesIO()
+        Image.new("RGB", (601, 601)).save(data, "JPEG")
+        with patch.object(geo, "_jma_request", return_value=data.getvalue()):
+            paths = {geo._jma_image(20250101002000, p) for p in geo.JMA_PRODUCTS}
+            self.assertEqual(len(paths), 3)
+            for path in paths:
+                self.assertEqual(geo.satellite_frame_info(path, "gk2a")[2], "JMA")
+
     def test_jma_midnight(self):
         slot = datetime(2025, 1, 1, 0, 5, tzinfo=timezone.utc)
         with patch.object(geo.urllib.request, "urlopen") as request:

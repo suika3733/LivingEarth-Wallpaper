@@ -4,7 +4,7 @@ import threading
 from storage import staged_file
 
 CONFIG_LOCK = threading.RLock()
-APP_VERSION = "1.1.6"
+APP_VERSION = "1.1.7"
 from pathlib import Path
 
 APP_DIR = Path.home() / ".nasa_wallpaper"
@@ -168,6 +168,15 @@ def _read_config() -> dict:
             old_scale = merged.get("wallpaper_scale", 50)
             if old_scale > 100:
                 merged["wallpaper_scale"] = max(0, min(100, int(old_scale / 2)))
+            if merged.get("satellite_id") == "goes-16":
+                merged["satellite_id"] = "goes-19"
+            pinned = merged.get("wallpaper_options")
+            if isinstance(pinned, dict) and pinned.get("satellite") == "goes-16":
+                pinned["satellite"] = "goes-19"
+            archives = merged.get("timelapse_archive_sats")
+            if isinstance(archives, list) and "goes-16" in archives:
+                merged["timelapse_archive_sats"] = list(dict.fromkeys(
+                    "goes-19" if sat == "goes-16" else sat for sat in archives))
             return merged
         except (json.JSONDecodeError, IOError):
             pass

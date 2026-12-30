@@ -1,7 +1,7 @@
 """地球静止卫星图像获取 — 基于 CIRA RAMMB-Slider
 
 数据来源: https://rammb-slider.cira.colostate.edu
-支持卫星: GOES-16/18, Himawari-8, GK2A, Meteosat-9/0deg
+支持卫星: GOES-19/18, Himawari-9, GK2A, Meteosat-9/0deg
 """
 
 import datetime
@@ -9,6 +9,7 @@ from email.utils import parsedate_to_datetime
 from io import BytesIO
 import json
 import logging
+import re
 import time
 from storage import staged_file
 import urllib.request
@@ -25,9 +26,9 @@ logger = logging.getLogger(__name__)
 # 卫星元数据
 # ---------------------------------------------------------------------------
 GEOSTATIONARY_SATELLITES = {
-    "goes-16":      {"name": "GOES-16 (美洲)",      "size": 678, "region": "americas"},
+    "goes-19":      {"name": "GOES-19 (美洲)",      "size": 678, "region": "americas"},
     "goes-18":      {"name": "GOES-18 (美洲西)",     "size": 678, "region": "americas"},
-    "himawari":     {"name": "Himawari-8 (亚太)",   "size": 688, "region": "asia_pacific"},
+    "himawari":     {"name": "Himawari-9 (亚太)",   "size": 688, "region": "asia_pacific"},
     "gk2a":         {"name": "GK2A (韩国)",          "size": 688, "region": "asia_pacific"},
     "meteosat-0deg": {"name": "Meteosat 0° (欧/非)", "size": 464, "region": "europe_africa"},
     "meteosat-9":   {"name": "Meteosat-9 (印度洋)",  "size": 464, "region": "indian_ocean"},
@@ -172,11 +173,12 @@ def fetch_satellite_image(
     time_code: int | None = None,
     allow_backup: bool = False,
     quicklook: bool = False,
+    jma_product: str = "trm",
 ) -> str | None:
     """获取地球静止卫星合成图像
 
     Args:
-        satellite: 卫星标识 (goes-16/goes-18/himawari/gk2a/meteosat-0deg/meteosat-9)
+        satellite: 卫星标识 (goes-19/goes-18/himawari/gk2a/meteosat-0deg/meteosat-9)
         color: 颜色模式 (natural_color / geocolor)
         target_size: 目标尺寸（像素），自动计算缩放级别
         force: 强制重新下载，忽略缓存
@@ -200,7 +202,8 @@ def fetch_satellite_image(
             return _fetch_and_compose(satellite, color, scale, time_code, force=force)
         quicklook = quicklook and color == "natural_color" and (
             satellite == "himawari" or (satellite == "gk2a" and allow_backup))
-        if not quicklook and (satellite != "gk2a" or not allow_backup):
+        noaa = satellite in ("goes-18", "goes-19") and color == "geocolor"
+        if not quicklook and not noaa and (satellite != "gk2a" or not allow_backup):
             latest, _ = _get_time_code(satellite, color)
             return _fetch_and_compose(satellite, color, scale, latest, force=force)
 
@@ -212,8 +215,10 @@ def fetch_satellite_image(
         candidates = []
         with ThreadPoolExecutor(max_workers=3) as pool:
             jobs = {sat: pool.submit(_get_time_code, sat, color) for sat in sources}
+            if noaa:
+                jobs["noaa"] = pool.submit(_noaa_latest, satellite, target_size)
             if quicklook:
-                jobs["jma"] = pool.submit(_jma_latest, now)
+                jobs["jma"] = pool.submit(_jma_latest, now, jma_product)
             for sat, job in jobs.items():
                 try:
                     code = job.result()[0]
@@ -225,8 +230,10 @@ def fetch_satellite_image(
         # Stable sorting preserves the selected satellite and HD on ties.
         for sat, code in sorted(candidates, key=lambda item: item[1], reverse=True):
             try:
-                if sat == "jma":
-                    result = _jma_image(code)
+                if sat == "noaa":
+                    result = _noaa_image(satellite, target_size, code, force)
+                elif sat == "jma":
+                    result = _jma_image(code, jma_product)
                 else:
                     result = _fetch_and_compose(sat, color, _calc_scale(sat, target_size),
                                                 code, force=force)
@@ -240,9 +247,14 @@ def fetch_satellite_image(
         return None
 
 
-def _jma_request(slot, method):
+JMA_PRODUCTS = {"trm": "日夜合成", "tre": "真彩增强", "b13": "红外 B13"}
+
+
+def _jma_request(slot, method, product="trm"):
+    if product not in JMA_PRODUCTS:
+        raise ValueError("未知 JMA 产品")
     # JMA reuses the same HHMM filename every day. Check HEAD and GET separately.
-    url = f"https://www.data.jma.go.jp/mscweb/data/himawari/img/fd_/fd__trm_{slot:%H%M}.jpg"
+    url = f"https://www.data.jma.go.jp/mscweb/data/himawari/img/fd_/fd__{product}_{slot:%H%M}.jpg"
     req = urllib.request.Request(url, method=method, headers={"Cache-Control": "no-cache"})
     with urllib.request.urlopen(req, timeout=5) as response:
         modified = parsedate_to_datetime(response.headers["Last-Modified"])
@@ -252,29 +264,109 @@ def _jma_request(slot, method):
             return response.read(2000000)
 
 
-def _jma_latest(now):
+def _jma_latest(now, product="trm"):
     slot = now.replace(minute=now.minute // 10 * 10, second=0, microsecond=0)
     for age in (10, 20, 30):
         candidate = slot - datetime.timedelta(minutes=age)
         try:
-            _jma_request(candidate, "HEAD")
+            _jma_request(candidate, "HEAD", product)
             return int(candidate.strftime("%Y%m%d%H%M%S")), None
         except (ValueError, KeyError, TypeError):
             continue
     raise ValueError("无近期 JMA 快报")
 
 
-def _jma_image(code):
-    path = SATELLITE_CACHE_DIR / "complete" / f"himawari_jma_trm_0_{code}.jpg"
-    if not path.exists():
-        slot = datetime.datetime.strptime(str(code), "%Y%m%d%H%M%S").replace(
-            tzinfo=datetime.timezone.utc)
-        data = _jma_request(slot, "GET")
-        with Image.open(BytesIO(data)) as image:
-            if image.format != "JPEG" or image.size != (601, 601):
-                raise ValueError("无效的 JMA 快报")
-            image.load()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with staged_file(path) as tmp:
-            Path(tmp).write_bytes(data)
+def _jma_image(code, product="trm"):
+    if product not in JMA_PRODUCTS:
+        raise ValueError("未知 JMA 产品")
+    path = SATELLITE_CACHE_DIR / "complete" / f"himawari_jma_{product}_0_{code}.jpg"
+    if path.exists():
+        try:
+            with Image.open(path) as image:
+                if image.size == (601, 601):
+                    image.load()
+                    return str(path)
+        except OSError:
+            pass
+    slot = datetime.datetime.strptime(str(code), "%Y%m%d%H%M%S").replace(
+        tzinfo=datetime.timezone.utc)
+    data = _jma_request(slot, "GET", product)
+    with Image.open(BytesIO(data)) as image:
+        if image.format != "JPEG" or image.size != (601, 601):
+            raise ValueError("无效的 JMA 快报")
+        image.load()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with staged_file(path) as tmp:
+        Path(tmp).write_bytes(data)
+    return str(path)
+
+
+def satellite_frame_info(path, requested):
+    filename = Path(path).name
+    sat = filename.split("_", 1)[0]
+    if sat not in GEOSTATIONARY_SATELLITES:
+        sat = requested
+    name = GEOSTATIONARY_SATELLITES[sat]["name"]
+    provider = "CIRA"
+    if sat != requested:
+        name = "Himawari (GK2A 备用)"
+    if filename.startswith("himawari_jma_"):
+        product = filename.split("_")[2]
+        name = f"JMA Himawari · {JMA_PRODUCTS.get(product, '快报')} 601px"
+        provider = "JMA"
+    elif "_noaa_" in filename:
+        name += " · NOAA STAR"
+        provider = "NOAA STAR"
+    return sat, name, provider
+
+
+def _noaa_base(satellite):
+    number = {"goes-18": "18", "goes-19": "19"}[satellite]
+    return f"https://cdn.star.nesdis.noaa.gov/GOES{number}/ABI/FD/GEOCOLOR/"
+
+
+def _noaa_suffix(satellite, target):
+    width = 678 if target <= 678 else 1808 if target <= 1808 else 5424
+    return f"_{satellite.upper().replace('-', '')}-ABI-FD-GEOCOLOR-{width}x{width}.jpg", width
+
+
+def _noaa_latest(satellite, target):
+    suffix, _ = _noaa_suffix(satellite, target)
+    req = urllib.request.Request(_noaa_base(satellite), headers={"Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=8) as response:
+        listing = response.read(4000000).decode("ascii", "ignore")
+    # NOAA uses UTC year + day-of-year + HHMM, not a calendar date.
+    times = re.findall(r'href="([0-9]{11})' + re.escape(suffix) + '"', listing)
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    for stamp in sorted(set(times), reverse=True):
+        try:
+            slot = datetime.datetime.strptime(stamp, "%Y%j%H%M")
+        except ValueError:
+            continue
+        if slot <= now and slot.strftime("%Y%j%H%M") == stamp:
+            return int(slot.strftime("%Y%m%d%H%M%S")), None
+    raise ValueError("NOAA 未提供该尺寸的有效观测")
+
+
+def _noaa_image(satellite, target, code, force):
+    suffix, width = _noaa_suffix(satellite, target)
+    slot = datetime.datetime.strptime(str(code), "%Y%m%d%H%M%S")
+    url = _noaa_base(satellite) + slot.strftime("%Y%j%H%M") + suffix
+    path = SATELLITE_CACHE_DIR / "complete" / f"{satellite}_noaa_geocolor_{width}_{code}.jpg"
+    if not force and path.is_file():
+        try:
+            with Image.open(path) as image:
+                if image.size == (width, width):
+                    image.load()
+                    return str(path)
+        except OSError:
+            pass
+    with urllib.request.urlopen(url, timeout=25) as response:
+        data = response.read(32000000)
+    with Image.open(BytesIO(data)) as image:
+        if image.format != "JPEG" or image.size != (width, width):
+            raise ValueError("NOAA 返回的整图尺寸或格式异常")
+        image.load()
+    with staged_file(path) as tmp:
+        tmp.write_bytes(data)
     return str(path)

@@ -160,7 +160,7 @@
                 <div class="cg-label">选择卫星</div>
                 <div class="dropdown" id="sat-dropdown">
                   <div class="dropdown-trigger" id="sat-trigger">
-                    <span id="sat-trigger-label">Himawari-8</span>
+                    <span id="sat-trigger-label">Himawari-9</span>
                     <svg class="dd-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
                   </div>
                   <div class="dropdown-menu" id="sat-menu"></div>
@@ -506,6 +506,14 @@
           <div class="switch" id="set-jma" data-on="false"><span class="switch-knob"></span></div>
         </div>
         <div class="form-row toggle-row">
+          <label for="set-jma-product">JMA 快报图像类型</label>
+          <select id="set-jma-product" style="background:#122338;color:#e3efff;padding:7px;border:1px solid #36516b;border-radius:6px">
+            <option value="trm">日夜合成（默认）</option>
+            <option value="tre">真彩增强（日间）</option>
+            <option value="b13">红外 B13（黑白）</option>
+          </select>
+        </div>
+        <div class="form-row toggle-row">
           <label>优先下载高清图片 (NASA APOD)</label>
           <div class="switch" id="set-hd" data-on="true"><span class="switch-knob"></span></div>
         </div>
@@ -574,7 +582,7 @@
         </div>
         <div class="help-section" style="--hc:#33C9E8">
           <div class="help-title">🛰 卫星影像 — 多卫星实时影像</div>
-          <div class="help-text">• 支持 6 颗地球静止卫星（Himawari-8 / GOES / GK2A / Meteosat）<br>• 颜色模式：自然色 / 地球色<br>• 分辨率：标准 / 高清 / 超清<br>• 开启自动刷新，每 10 分钟自动更新</div>
+          <div class="help-text">• 支持 6 颗地球静止卫星（Himawari-9 / GOES / GK2A / Meteosat）<br>• 颜色模式：自然色 / 地球色<br>• 分辨率：标准 / 高清 / 超清<br>• GOES-18 / 19 地球色自动比较 NOAA STAR 和 CIRA<br>• 设置中可开启 JMA 快报和 GK2A 备用源</div>
         </div>
         <div class="help-section" style="--hc:#FFAA33">
           <div class="help-title">☀ 太阳观测 — NASA SDO</div>

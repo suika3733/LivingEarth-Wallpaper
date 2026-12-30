@@ -9,7 +9,7 @@ from categorizer import categorize_image
 from wallpaper import apply_wallpaper
 from providers import GEOSTATIONARY_SATELLITES, fetch_satellite_image, fetch_sdo_image
 from archive import archive_frame
-from providers.geostationary import observation_label
+from providers.geostationary import observation_label, satellite_frame_info
 
 logger = logging.getLogger(__name__)
 
@@ -71,14 +71,20 @@ def check_and_update_satellite() -> bool:
     name = GEOSTATIONARY_SATELLITES.get(sat, {}).get("name", sat)
 
     logger.info(f"Satellite update: {sat} ({color}, {size}px)")
-    path = fetch_satellite_image(satellite=sat, color=color, target_size=size)
+    path = fetch_satellite_image(
+        satellite=sat, color=color, target_size=size,
+        allow_backup=config.get("gk2a_backup", True),
+        quicklook=config.get("jma_quicklook", False),
+        jma_product=config.get("jma_product", "trm"))
     if not path:
         logger.warning("Satellite image download failed")
         return False
 
     # 时间流逝归档（旁路动作）
+    sat, name, provider = satellite_frame_info(path, sat)
     try:
-        archive_frame(sat, path)
+        if provider != "JMA":
+            archive_frame(sat, path)
     except Exception:
         pass
 

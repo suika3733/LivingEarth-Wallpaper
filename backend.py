@@ -24,7 +24,7 @@ from nasa_api import fetch_apod_range, download_image, ApodImage
 from categorizer import categorize_image, get_category_name, get_all_category_keys
 from wallpaper import apply_wallpaper, layout_settings, _get_screen_size
 from scheduler import RefreshLoop, check_and_update
-from providers.geostationary import observation_label, observation_time, _calc_scale
+from providers.geostationary import observation_label, observation_time, _calc_scale, satellite_frame_info, JMA_PRODUCTS
 from startup import set_startup
 from providers import GEOSTATIONARY_SATELLITES, SDO_BANDS, fetch_satellite_image, fetch_sdo_image
 from archive import (
@@ -380,25 +380,18 @@ class RealEarthBackend:
 
     def _download(self, source, options, force=False):
         if source == "sat":
-            path = fetch_satellite_image(**options, quicklook=self.config.get("jma_quicklook", False),
+            path = fetch_satellite_image(**options, jma_product=self.config.get("jma_product", "trm"),
+                                         quicklook=self.config.get("jma_quicklook", False),
                                          allow_backup=self.config.get("gk2a_backup", True))
             if not path:
                 return None
-            sat = Path(path).name.split("_", 1)[0]
-            if sat not in GEOSTATIONARY_SATELLITES:
-                sat = options["satellite"]
-            name = GEOSTATIONARY_SATELLITES[sat]["name"]
-            if sat != options["satellite"]:
-                name = "Himawari (GK2A 备用)"
-            quicklook = Path(path).name.startswith("himawari_jma_")
-            if quicklook:
-                name = "JMA Himawari · 快报 601px"
+            sat, name, provider = satellite_frame_info(path, options["satellite"])
             stamp = observation_label(path)
             observed = observation_time(path)
             now = datetime.now().astimezone()
             delay = max(0, int((now - observed).total_seconds() / 60))
-            meta = f"{stamp} · 检查 {now:%H:%M} · {delay} 分钟前观测"
-            if not quicklook:
+            meta = f"{provider} · {stamp} · 检查 {now:%H:%M} · {delay} 分钟前观测"
+            if provider != "JMA":
                 archive_frame(sat, path)
             key = f"sat_{sat}"
         else:
@@ -746,6 +739,7 @@ class RealEarthBackend:
             "hd": self.config.get("hd", True),
             "auto_start": self.config.get("auto_start", False),
             "watermark": self.config.get("watermark", True),
+            "jma_product": self.config.get("jma_product", "trm"),
             "jma_quicklook": self.config.get("jma_quicklook", False),
             "gk2a_backup": self.config.get("gk2a_backup", True),
             **watermark_settings(self.config),
@@ -756,6 +750,8 @@ class RealEarthBackend:
     def save_settings(self, s):
         changes = self.get_settings()
         changes.update({key: s[key] for key in changes if key in s})
+        if changes.get("jma_product") not in JMA_PRODUCTS:
+            changes["jma_product"] = "trm"
         changes.update(watermark_settings(changes))
         changes.update(layout_settings(changes))
         changes["api_key"] = (changes["api_key"] or "").strip() or DEFAULT_API_KEY

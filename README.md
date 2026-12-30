@@ -34,12 +34,14 @@
 
 ### 🛰 卫星影像模式
 - 支持 **6 颗地球静止卫星**：
-  - GOES-16 (美洲)、GOES-18 (美洲西)
-  - Himawari-8 (亚太)、GK2A (韩国)
+  - GOES-19 (美洲)、GOES-18 (美洲西)
+  - Himawari-9 (亚太)、GK2A (韩国)
   - Meteosat-0deg (欧洲/非洲)、Meteosat-9 (印度洋)
 - 颜色模式：自然色 / 地球色 (含夜景)
 - 分辨率可选：标准 / 高清 / 超清（瓦片拼接）
-- 基于 **CIRA RAMMB-Slider** 数据
+- 高清影像来自 [CIRA RAMMB-Slider](https://slider.cira.colostate.edu/)。选择 GK2A 时可并行比较向日葵影像。
+- GOES-18/19 地球色同时查询 [NOAA STAR](https://www.star.nesdis.noaa.gov/GOES/)，优先使用较新的可用整图或瓦片。
+- 亚太自然色模式可在设置中开启 [日本气象厅 JMA](https://www.data.jma.go.jp/mscweb/data/himawari/sat_img.php?area=fd_) 快报（日夜合成、真彩增强、红外 B13）。整图 601×601，不归档。
 - 每 10 分钟自动刷新
 
 ### ☀ 太阳观测模式
