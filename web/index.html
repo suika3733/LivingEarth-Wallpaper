@@ -157,6 +157,7 @@
               </div>
 
               <div class="control-group">
+                <button id="sources-open" type="button">数据源管理中心 <span id="sources-mode">自动择新</span> ›</button>
                 <div class="cg-label">选择卫星</div>
                 <div class="dropdown" id="sat-dropdown">
                   <div class="dropdown-trigger" id="sat-trigger">
@@ -314,6 +315,7 @@
               </div>
 
               <div class="control-group">
+                <button id="sources-open" type="button">数据源管理中心 <span id="sources-mode">自动择新</span> ›</button>
                 <div class="cg-label">选择卫星</div>
                 <div class="dropdown" id="tl-sat-dropdown">
                   <div class="dropdown-trigger" id="tl-sat-trigger">
@@ -442,6 +444,38 @@
   </div>
 
   <!-- ===================== 设置模态框 ===================== -->
+  <div class="modal-overlay" id="sources-modal">
+    <section class="modal sources-box" role="dialog" aria-modal="true" aria-labelledby="sources-title">
+      <div class="modal-header">
+        <div class="modal-title" id="sources-title">数据源管理中心</div>
+        <button class="modal-close" aria-label="关闭" data-close>✕</button>
+      </div>
+      <div class="src-tools">
+        <select id="sources-region" aria-label="覆盖区域">
+          <option value="">全部区域</option><option>亚太</option><option>美洲</option>
+          <option>欧洲 / 非洲</option><option>印度洋</option>
+        </select>
+        <select id="sources-order" aria-label="排序">
+          <option value="epoch">延迟最低</option><option value="pixels">分辨率最高</option><option value="ms">响应最快</option>
+        </select>
+        <span id="sources-report" role="status"></span>
+        <button class="btn btn-toggle" id="sources-refresh">重新检测</button>
+      </div>
+      <div class="src-strategy">
+        <button id="src-hd">亚太高清优先<span>向日葵 + GK2A</span></button>
+        <button id="src-fast">亚太实时优先<span>双星自然色 + JMA 快报（601 px）</span></button>
+      </div>
+      <div class="src-scroll">
+        <table><thead><tr><th>卫星 / 提供方</th><th>产品</th><th>边长</th><th>本地观测时间</th><th>延迟</th><th>响应</th><th>操作</th></tr></thead>
+        <tbody id="sources-rows"></tbody></table>
+      </div>
+      <div class="src-bottom"><div><strong id="sources-current"></strong>
+        <p>每分钟查一次时间列表，橙色表示延迟 ≥ 60 分钟。整图在选择后下载。</p>
+        <p>锁定后不切换来源。更换卫星或配色恢复自动。点击「设为壁纸」同步到桌面。</p>
+      </div><button id="sources-auto" class="btn btn-primary">恢复自动择新</button></div>
+    </section>
+  </div>
+
   <div class="modal-overlay" id="settings-modal">
     <div class="modal">
       <div class="modal-header">

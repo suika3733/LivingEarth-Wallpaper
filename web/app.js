@@ -95,6 +95,8 @@
       menu.appendChild(opt);
     });
     if (info) {
+      state.satInfo = info;
+      $("sources-mode").textContent = info.provider;
       $("sat-trigger-label").textContent = info.name;
       $("sat-info-name").textContent = info.name;
       $("sat-info-agency").textContent = info.agency;
@@ -865,6 +867,88 @@
     );
   }
 
+  let sourceRows = [], scanTimer, scanning = false, choosing = false;
+
+  function drawSources() {
+    const region = $("sources-region").value;
+    const order = $("sources-order").value || "epoch";
+    const rows = sourceRows.filter(r => !region || region === r.region);
+    rows.sort((a,b) => Number(!!a.error) - Number(!!b.error) ||
+      (order === "ms" ? a.ms - b.ms : b[order] - a[order]));
+    const body = $("sources-rows");
+    body.replaceChildren();
+    for (const item of rows) {
+      const tr = body.insertRow();
+      const cell = value => {
+        const td = tr.insertCell();
+        td.textContent = value;
+        return td;
+      };
+      const small = document.createElement("small");
+      small.textContent = item.provider + " · " + item.region;
+      cell(item.name).append(small);
+      cell(item.label);
+      cell(item.pixels + " px");
+      cell(item.observed || "—");
+      const age = Math.max(0, Math.floor((Date.now()/1000 - item.epoch)/60));
+      const delay = cell(item.error || (item.epoch ? age + " 分钟" : "待检测"));
+      delay.className = item.error ? "failed" : !item.epoch ? "" : age >= 60 ? "late" : "fresh";
+      cell(item.ms == null ? "—" : item.ms + " ms");
+      const button = document.createElement("button");
+      const active = state.satInfo.route === item.id;
+      tr.classList.toggle("chosen", active);
+      button.textContent = active ? "已锁定" : "锁定";
+      button.disabled = active;
+      button.onclick = () => chooseSource(item.id);
+      cell("").append(button);
+    }
+  }
+
+  async function checkSources() {
+    if (scanning || !$("sources-modal").classList.contains("show")) return;
+    clearTimeout(scanTimer);
+    scanning = true;
+    $("sources-refresh").disabled = true;
+    const msg = $("sources-report");
+    msg.textContent = "正在检测时间列表…";
+    try {
+      const result = await api().source_status();
+      if (result.busy || result.size !== state.satInfo.size) {
+        msg.textContent = "请重新检测";
+        return;
+      }
+      sourceRows = result.rows;
+      drawSources();
+      msg.textContent = result.checked + " · " + sourceRows.filter(r => r.epoch).length +
+        "/" + sourceRows.length + " 可查询";
+    } catch (e) {
+      msg.textContent = "检测失败，请重试";
+    } finally {
+      scanning = false;
+      $("sources-refresh").disabled = false;
+      if ($("sources-modal").classList.contains("show"))
+        scanTimer = setTimeout(checkSources, 60000);
+    }
+  }
+
+  async function chooseSource(id) {
+    if (choosing) return;
+    choosing = true;
+    try {
+      const info = await api().select_source(id);
+      renderSatellites(await api().get_satellites(), info);
+      syncSeg("sat-color-seg", info.color);
+      setPreview("sat", null);
+      setOverlay("sat", null);
+      closeModal("sources-modal");
+      $("sat-fetch").click();
+    } catch (e) {
+      $("sources-report").textContent = "切换失败，请重试";
+    } finally {
+      choosing = false;
+    }
+  }
+
   async function onSatSelect(id) {
     const info = await api().set_satellite(id);
     setPreview("sat", null);
@@ -976,6 +1060,27 @@
         hideLoading("apod");
       }
     };
+
+    $("sources-open").onclick = () => {
+      const info = state.satInfo;
+      sourceRows = info.catalog;
+      $("src-hd").classList.toggle("selected", info.route === "asia-hd");
+      $("src-fast").classList.toggle("selected", info.route === "asia-fast");
+      $("sources-current").textContent = info.route.startsWith("asia-")
+        ? info.provider + " · " + info.color_label + " · 按观测时间择新"
+        : info.route === "auto"
+        ? "自动择新 · " + info.name + " · 按设置比较兼容来源"
+        : "已锁定 · " + info.provider + " · " + info.name + " · " + info.color_label;
+      $("sources-auto").disabled = info.route === "auto";
+      openModal("sources-modal");
+      drawSources();
+      checkSources();
+    };
+    $("sources-refresh").onclick = checkSources;
+    $("sources-order").onchange = $("sources-region").onchange = drawSources;
+    $("src-hd").onclick = () => chooseSource("asia-hd");
+    $("src-fast").onclick = () => chooseSource("asia-fast");
+    $("sources-auto").onclick = () => chooseSource("auto");
 
     // 卫星下拉
     $("sat-trigger").onclick = () =>

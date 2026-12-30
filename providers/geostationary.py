@@ -174,6 +174,7 @@ def fetch_satellite_image(
     allow_backup: bool = False,
     quicklook: bool = False,
     jma_product: str = "trm",
+    route: str = "auto",
 ) -> str | None:
     """获取地球静止卫星合成图像
 
@@ -200,16 +201,33 @@ def fetch_satellite_image(
         scale = _calc_scale(satellite, target_size)
         if time_code is not None:
             return _fetch_and_compose(satellite, color, scale, time_code, force=force)
+        asia = satellite in ("himawari", "gk2a")
+        smart = route in ("asia-hd", "asia-fast") and asia
+        if smart:
+            allow_backup = True
+            quicklook = route == "asia-fast"
+        if not smart and route != "auto":
+            item = source_catalog(target_size).get(route)
+            if not item or (satellite, color) != (item["satellite"], item["color"]):
+                return None
+            code = _probe(item, target_size, datetime.datetime.now(datetime.timezone.utc))
+            if item["provider"] == "JMA":
+                return _jma_image(code, item["product"])
+            if item["provider"] == "NOAA STAR":
+                return _noaa_image(satellite, target_size, code, force)
+            return _fetch_and_compose(satellite, color, scale, code, force=force)
         quicklook = quicklook and color == "natural_color" and (
             satellite == "himawari" or (satellite == "gk2a" and allow_backup))
         noaa = satellite in ("goes-18", "goes-19") and color == "geocolor"
-        if not quicklook and not noaa and (satellite != "gk2a" or not allow_backup):
+        if not smart and not quicklook and not noaa and (satellite != "gk2a" or not allow_backup):
             latest, _ = _get_time_code(satellite, color)
             return _fetch_and_compose(satellite, color, scale, latest, force=force)
 
         sources = [satellite]
         if satellite == "gk2a":
             sources.append("himawari")
+        elif smart:
+            sources.append("gk2a")
         now = datetime.datetime.now(datetime.timezone.utc)
         ceiling = int(now.strftime("%Y%m%d%H%M%S"))
         candidates = []
@@ -309,7 +327,7 @@ def satellite_frame_info(path, requested):
     name = GEOSTATIONARY_SATELLITES[sat]["name"]
     provider = "CIRA"
     if sat != requested:
-        name = "Himawari (GK2A 备用)"
+        name = "Himawari (GK2A 备用)" if sat == "himawari" else "GK2A (向日葵备用)"
     if filename.startswith("himawari_jma_"):
         product = filename.split("_")[2]
         name = f"JMA Himawari · {JMA_PRODUCTS.get(product, '快报')} 601px"
@@ -370,3 +388,57 @@ def _noaa_image(satellite, target, code, force):
     with staged_file(path) as tmp:
         tmp.write_bytes(data)
     return str(path)
+
+def source_catalog(size):
+    rows = {}
+
+    def add(key, provider, sat, color, product, label, pixels):
+        rows[key] = dict(id=key, provider=provider, satellite=sat, color=color,
+                         product=product, label=label, pixels=pixels,
+                         name=GEOSTATIONARY_SATELLITES[sat]["name"].split(" (")[0],
+                         region=GEOSTATIONARY_SATELLITES[sat]["region"])
+
+    for sat, base in SATELLITE_SIZES.items():
+        for color, label in COLOR_MODES.items():
+            add(f"cira:{sat}:{color}", "CIRA", sat, color, color, label,
+                base * 2 ** _calc_scale(sat, size))
+        if sat in ("goes-18", "goes-19"):
+            add(f"noaa:{sat}", "NOAA STAR", sat, "geocolor", "geocolor",
+                "地球色 (含夜景)", _noaa_suffix(sat, size)[1])
+    for product, label in JMA_PRODUCTS.items():
+        add(f"jma:{product}", "JMA", "himawari", "natural_color", product, label, 601)
+    return rows
+
+
+def _probe(row, size, now):
+    if row["provider"] == "JMA":
+        code = _jma_latest(now, row["product"])[0]
+    elif row["provider"] == "NOAA STAR":
+        code = _noaa_latest(row["satellite"], size)[0]
+    else:
+        code = _get_time_code(row["satellite"], row["color"])[0]
+    dt = datetime.datetime.strptime(str(code), "%Y%m%d%H%M%S").replace(tzinfo=datetime.timezone.utc)
+    if dt > now:
+        raise ValueError("观测时间异常")
+    return code
+
+
+def inspect_sources(size):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    rows = list(source_catalog(size).values())
+
+    def check(row):
+        start = time.monotonic()
+        try:
+            code = _probe(row, size, now)
+            dt = datetime.datetime.strptime(str(code), "%Y%m%d%H%M%S").replace(tzinfo=datetime.timezone.utc)
+            row.update(observed=dt.astimezone().strftime("%m-%d %H:%M"), epoch=int(dt.timestamp()))
+        except Exception as exc:
+            row.update(epoch=None, error="超时" if isinstance(exc, TimeoutError) else "查询失败")
+            logger.warning("数据源检测 %s: %s", row["id"], exc)
+        row["ms"] = round((time.monotonic() - start) * 1000)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(check, rows))
+    rows.sort(key=lambda row: -(row["epoch"] or 0))
+    return rows

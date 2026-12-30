@@ -24,6 +24,7 @@ from nasa_api import fetch_apod_range, download_image, ApodImage
 from categorizer import categorize_image, get_category_name, get_all_category_keys
 from wallpaper import apply_wallpaper, layout_settings, _get_screen_size
 from scheduler import RefreshLoop, check_and_update
+from providers.geostationary import source_catalog, inspect_sources
 from providers.geostationary import observation_label, observation_time, _calc_scale, satellite_frame_info, JMA_PRODUCTS
 from startup import set_startup
 from providers import GEOSTATIONARY_SATELLITES, SDO_BANDS, fetch_satellite_image, fetch_sdo_image
@@ -76,6 +77,10 @@ class RealEarthBackend:
             self.config["satellite_color"] = "geocolor"
         self.satellite_size = self.config.get("satellite_size", 1080)
         self.sat_image_path = None
+        self.satellite_route = self.config.get("satellite_route", "auto")
+        if self.satellite_route not in (*source_catalog(self.satellite_size), "asia-fast", "asia-hd"):
+            self.satellite_route = "auto"
+        self._probe_lock = threading.Lock()
 
         # SDO
         self.sdo_band = self.config.get("sdo_band", "0304")
@@ -308,14 +313,39 @@ class RealEarthBackend:
             else:
                 self.sdo_image_path = None
 
+    def source_status(self):
+        if not self._probe_lock.acquire(blocking=False):
+            return {"busy": True}
+        try:
+            size = self.satellite_size
+            return {"rows": inspect_sources(size), "size": size,
+                    "checked": datetime.now().strftime("%H:%M:%S")}
+        finally:
+            self._probe_lock.release()
+
+    def select_source(self, route):
+        if route == "auto":
+            self._select("sat", satellite_route="auto")
+        elif route in ("asia-fast", "asia-hd"):
+            sat = self.satellite_id if self.satellite_id in ("himawari", "gk2a") else "himawari"
+            color = "natural_color" if route == "asia-fast" else self.satellite_color
+            self._select("sat", satellite_route=route, satellite_id=sat, satellite_color=color)
+        else:
+            item = source_catalog(self.satellite_size).get(route)
+            if not item:
+                raise ValueError("未知来源")
+            self._select("sat", satellite_route=route, satellite_id=item["satellite"],
+                         satellite_color=item["color"])
+        return self.get_sat_info()
+
     def set_satellite(self, sat_id):
         if sat_id in GEOSTATIONARY_SATELLITES and sat_id != self.satellite_id:
-            self._select("sat", satellite_id=sat_id)
+            self._select("sat", satellite_id=sat_id, satellite_route="auto")
         return self.get_sat_info()
 
     def set_sat_color(self, color):
         if color in ("natural_color", "geocolor") and color != self.satellite_color:
-            self._select("sat", satellite_color=color)
+            self._select("sat", satellite_color=color, satellite_route="auto")
         return self.get_sat_info()
 
     def set_sat_size(self, size):
@@ -325,15 +355,20 @@ class RealEarthBackend:
 
     def get_sat_info(self):
         info = GEOSTATIONARY_SATELLITES.get(self.satellite_id, {})
+        row = source_catalog(self.satellite_size).get(self.satellite_route)
         return {
             "id": self.satellite_id,
+            "route": self.satellite_route,
+            "catalog": list(source_catalog(self.satellite_size).values()),
+            "provider": row["provider"] if row else {
+                "asia-hd": "亚太高清", "asia-fast": "亚太实时"}.get(self.satellite_route, "自动择新"),
             "name": info.get("name", self.satellite_id),
             "agency": info.get("agency", ""),
             "region": info.get("region", "-"),
             "color": self.satellite_color,
             "size": self.satellite_size,
-            "pixels": info["size"] * 2**_calc_scale(self.satellite_id, self.satellite_size),
-            "color_label": "自然色" if self.satellite_color == "natural_color" else "地球色",
+            "pixels": row["pixels"] if row else info["size"] * 2**_calc_scale(self.satellite_id, self.satellite_size),
+            "color_label": row["label"] if row else "自然色" if self.satellite_color == "natural_color" else "地球色",
         }
 
     def fetch_satellite(self):
@@ -375,7 +410,8 @@ class RealEarthBackend:
     def _options(self, source):
         if source == "sat":
             return dict(satellite=self.satellite_id, color=self.satellite_color,
-                        target_size=self.satellite_size)
+                        target_size=self.satellite_size,
+                        **({"route": self.satellite_route} if self.satellite_route != "auto" else {}))
         return dict(band=self.sdo_band, target_size=self.config.get("sdo_size", 2048))
 
     def _download(self, source, options, force=False):

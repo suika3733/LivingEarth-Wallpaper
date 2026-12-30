@@ -798,3 +798,35 @@ button.side-btn { border: 0; background: transparent; font-family: inherit; }
 #wp-center:disabled { opacity:.4; cursor:default; }
 #layout-controls[hidden] { display:none; }
 #layout-controls .range:focus-visible { outline:1px solid var(--sat-light); outline-offset:4px; }
+
+#sources-open,.src-tools select,.sources-box td button {
+  color:#87dfef;background:#132931;border:1px solid #285361;
+  border-radius:7px;padding:7px 9px;font:inherit;cursor:pointer;
+}
+#sources-open {display:flex;align-items:center;gap:6px;width:100%;font-size:12px;margin-bottom:14px}
+#sources-mode {margin-left:auto;font-size:11px;color:#b7d8e2}
+#sources-open:hover,.sources-box td button:hover {background:#1c414c}
+.sources-box {width:min(860px,96vw);max-height:90vh;font-size:12px}
+.src-tools,.src-bottom {display:flex;align-items:center;gap:10px;padding:12px 18px;flex-wrap:wrap}
+.src-tools select {background:var(--bg-surface);color:var(--text-primary);border-color:var(--border-default)}
+#sources-report {margin-left:auto;color:var(--text-secondary)}
+.src-scroll {overflow:auto;min-height:95px;border-block:1px solid var(--border-default)}
+.sources-box table {width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sources-box th {position:sticky;top:0;background:#182330;color:#afc5da;font-weight:500}
+.sources-box th,.sources-box td {padding:9px 10px}
+.sources-box tr+tr {border-top:1px solid var(--border-subtle)}
+.sources-box tr:hover,.sources-box tr.chosen {background:rgba(69,188,219,.09)}
+.sources-box td small {display:block;color:var(--text-secondary);margin-top:3px}
+.sources-box td button {padding:4px 9px}
+.sources-box td:first-child,.sources-box th:first-child {padding-left:18px}
+.src-bottom {justify-content:space-between;line-height:1.65}
+.src-bottom strong,.sources-box .fresh {color:#75e3ce}
+.src-bottom p {color:var(--text-secondary);font-size:11px;margin:0}
+.sources-box .late {color:#ffbb72}
+.sources-box .failed {color:#ff9393}
+.sources-box button:disabled {opacity:.6;cursor:default}
+
+.src-strategy {display:flex;gap:10px;padding:0 18px 12px}
+.src-strategy button {flex:1;text-align:left;background:var(--bg-card);color:var(--text-primary);border:1px solid var(--border-default);border-radius:8px;padding:9px 12px;cursor:pointer;font-size:12px}
+.src-strategy button:hover,.src-strategy button.selected {border-color:#59cadb;color:#88e6f5}
+.src-strategy span {display:block;font-size:11px;color:var(--text-secondary);margin-top:4px}

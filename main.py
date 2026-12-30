@@ -70,6 +70,12 @@ class Api:
     def get_satellites(self):
         return self._backend.get_satellites()
 
+    def source_status(self):
+        return self._backend.source_status()
+
+    def select_source(self, route):
+        return self._backend.select_source(route)
+
     def set_satellite(self, sat_id):
         return self._backend.set_satellite(sat_id)
 

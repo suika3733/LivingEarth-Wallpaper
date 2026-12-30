@@ -221,6 +221,56 @@ class Fixes(unittest.TestCase):
             self.assertEqual(geo.fetch_satellite_image("gk2a", time_code=code(140),
                                                       allow_backup=True), "gk2a")
 
+    def test_source_selection_persistence_and_pin(self):
+        app = backend.RealEarthBackend()
+        info = app.select_source("jma:tre")
+        self.assertEqual((info["pixels"], info["color_label"]), (601, "真彩增强"))
+        self.assertEqual(backend.RealEarthBackend().satellite_route, "jma:tre")
+        with patch.object(backend, "fetch_satellite_image", return_value=str(self.frame)) as fetch, \
+             patch.object(backend, "apply_wallpaper", return_value=True):
+            self.assertTrue(app.fetch_satellite()["ok"])
+            self.assertEqual(fetch.call_args.kwargs["route"], "jma:tre")
+            self.assertTrue(app.set_sat_wallpaper()["ok"])
+        app.set_satellite("goes-18")
+        self.assertEqual(app.satellite_route, "auto")
+        self.assertEqual(app.config["wallpaper_options"]["route"], "jma:tre")
+        self.assertEqual(app.select_source("noaa:goes-19")["color"], "geocolor")
+        self.assertEqual(app.set_sat_size(2200)["pixels"], 5424)
+        self.assertEqual(app.set_sat_color("natural_color")["route"], "auto")
+        with self.assertRaises(ValueError):
+            app.select_source("other")
+
+    def test_source_inspection(self):
+        def lookup(sat, color):
+            if sat == "gk2a":
+                raise OSError("offline")
+            return 20250101100000, ""
+        with patch.object(geo, "_get_time_code", side_effect=lookup), \
+             patch.object(geo, "_noaa_latest", return_value=(20250101101000, None)), \
+             patch.object(geo, "_jma_latest", return_value=(20250101102000, None)), \
+             patch.object(geo, "_download_tile") as tile:
+            rows = geo.inspect_sources(1080)
+            self.assertEqual(len(rows), 17)
+            self.assertEqual(rows[0]["provider"], "JMA")
+            self.assertEqual(sum(bool(r["epoch"]) for r in rows), 15)
+            self.assertIsNone(rows[-1]["epoch"])
+            tile.assert_not_called()
+
+    def test_locked_route_and_asia_modes(self):
+        with patch.object(geo, "_get_time_code", side_effect=lambda sat, color:
+                          (20250101001000 if sat == "himawari" else 20250101002000, None)) as idx, \
+             patch.object(geo, "_jma_latest", return_value=(20250101003000, None)), \
+             patch.object(geo, "_jma_image", return_value="quick") as quick, \
+             patch.object(geo, "_fetch_and_compose", side_effect=lambda sat,*a,**k:sat):
+            self.assertEqual(geo.fetch_satellite_image(route="jma:b13"), "quick")
+            quick.assert_called_once_with(20250101003000, "b13")
+            idx.assert_not_called()
+            self.assertEqual(geo.fetch_satellite_image(route="asia-hd"), "gk2a")
+            self.assertEqual(geo.fetch_satellite_image(route="asia-fast"), "quick")
+            self.assertEqual(geo.fetch_satellite_image(route="cira:himawari:natural_color"), "himawari")
+            quick.side_effect = OSError("no image")
+            self.assertIsNone(geo.fetch_satellite_image(route="jma:tre"))
+
     def test_goes_migration(self):
         config.save_config(dict(satellite_id="goes-16", wallpaper_options={"satellite":"goes-16"},
                                 timelapse_archive_sats=["goes-16", "goes-19"]))
