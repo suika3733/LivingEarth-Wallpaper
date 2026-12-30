@@ -221,6 +221,62 @@ class Fixes(unittest.TestCase):
             self.assertEqual(geo.fetch_satellite_image("gk2a", time_code=code(140),
                                                       allow_backup=True), "gk2a")
 
+    @patch("providers.geostationary.time.sleep")
+    def test_temporary_patch_and_repair(self, _sleep):
+        complete = geo.SATELLITE_CACHE_DIR / "complete"
+        complete.mkdir(parents=True, exist_ok=True)
+        old = complete / "himawari_natural_color_2_20261229235000.jpg"
+        previous = Image.new("RGB", (64,64), "green")
+        previous.paste("red", (32,16,48,32))
+        previous.save(old, quality=99)
+        missing = {"001_002.png"}
+
+        def tile(url):
+            if url.split("/")[-1] in missing:
+                raise OSError("offline")
+            return Image.new("RGB", (16,16), "blue")
+
+        code = 20261230000000
+        with patch.dict(geo.SATELLITE_SIZES, himawari=16), \
+             patch.object(geo, "_get_time_code", return_value=(code,"")), \
+             patch.object(geo, "_download_tile", side_effect=tile):
+            partial = geo.fetch_satellite_image("himawari",target_size=50)
+            self.assertEqual(geo.patch_info(partial)[0],1)
+            self.assertEqual(Path(partial).parent.name,"partial")
+            self.assertEqual(geo.observation_time(partial), geo.observation_time("a_20261230000000.jpg"))
+            with Image.open(partial) as image:
+                self.assertGreater(image.getpixel((40,24))[0],220)
+                self.assertGreater(image.getpixel((24,24))[2],220)
+            self.assertEqual(list(complete.iterdir()), [old])
+            self.assertIsNone(geo.fetch_satellite_image("himawari",target_size=50,time_code=code))
+            missing.clear()
+            repaired = geo.fetch_satellite_image("himawari",target_size=50)
+            self.assertIsNone(geo.patch_info(repaired))
+            self.assertEqual(Path(repaired).parent,complete)
+            with Image.open(repaired) as image:
+                self.assertGreater(image.getpixel((40,24))[2],220)
+
+    def test_patch_rejects_wrong_source_and_stale(self):
+        complete = geo.SATELLITE_CACHE_DIR / "complete"
+        complete.mkdir(parents=True, exist_ok=True)
+        target = complete / "gk2a_natural_color_2_20261230010000.jpg"
+        canvas = Image.new("RGB",(64,64))
+        for stem in ("gk2a_geocolor_2_20261230005000","himawari_natural_color_2_20261230005000",
+                     "gk2a_natural_color_2_20261230002000","gk2a_natural_color_2_20261230011000"):
+            canvas.save(complete/(stem+".jpg"))
+        self.assertIsNone(geo._patch_missing(canvas,target,[(1,1)],16))
+
+    def test_partial_not_archived(self):
+        app = backend.RealEarthBackend()
+        path = self.root/"himawari_natural_color_2_patch12-20261230003000_20261230004000.jpg"
+        Image.new("RGB",(64,64),"blue").save(path)
+        with patch.object(backend,"fetch_satellite_image",return_value=str(path)), \
+             patch.object(backend,"archive_frame") as archive_call:
+            result = app.fetch_satellite()
+            self.assertTrue(result["patched"])
+            self.assertIn("2 块沿用",result["meta"])
+            archive_call.assert_not_called()
+
     def test_index_failover_and_stale(self):
         with patch.object(geo, "_index", side_effect=[OSError("timeout"), {20250101003000}]) as lookup:
             self.assertEqual(geo._times("himawari", "natural_color"), {20250101003000})

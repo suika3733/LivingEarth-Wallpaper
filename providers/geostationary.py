@@ -150,8 +150,54 @@ def observation_time(path) -> datetime.datetime:
         tzinfo=datetime.timezone.utc).astimezone()
 
 
+def patch_info(path):
+    match = re.search(r"_patch([0-9a-f]+)-(\d{14})_(\d{14})$", Path(path).stem)
+    if not match:
+        return None
+    old = observation_time("frame_" + match[2] + ".jpg")
+    return int(match[1], 16).bit_count(), old
+
+
 def observation_label(path):
-    return observation_time(path).strftime("观测 %Y-%m-%d %H:%M (UTC%z)")
+    label = observation_time(path).strftime("观测 %Y-%m-%d %H:%M (UTC%z)")
+    patch = patch_info(path)
+    if patch:
+        label += f" · {patch[0]} 块沿用 {patch[1]:%H:%M}"
+    return label
+
+
+def _patch_missing(canvas, cache_path, missing, tilesize):
+    # Read only original complete frames. A patched frame never seeds another timestamp.
+    prefix, code = cache_path.stem.rsplit("_", 1)
+    target = observation_time(cache_path)
+    candidates = sorted(cache_path.parent.glob(prefix + "_??????????????.jpg"), reverse=True)
+    for previous in candidates:
+        try:
+            age = target - observation_time(previous)
+            if age < datetime.timedelta(0):
+                continue
+            if age > datetime.timedelta(minutes=30):
+                break
+            with Image.open(previous) as image:
+                if image.size != canvas.size or image.format != "JPEG":
+                    continue
+                image.load()
+                if previous == cache_path:
+                    return str(previous)
+                mask = 0
+                for row, col in missing:
+                    x, y = col * tilesize, row * tilesize
+                    canvas.paste(image.crop((x, y, x + tilesize, y + tilesize)), (x, y))
+                    mask |= 1 << (row * 4 + col)
+        except (OSError, ValueError):
+            continue
+        old_code = previous.stem.rsplit("_", 1)[1]
+        out = SATELLITE_CACHE_DIR / "partial" / f"{prefix}_patch{mask:x}-{old_code}_{code}.jpg"
+        with staged_file(out) as tmp:
+            canvas.save(tmp, "JPEG", quality=94)
+        logger.info("临时拼图 %s，%d 块来自 %s", code, len(missing), old_code)
+        return str(out)
+    return None
 
 
 def _calc_scale(satellite: str, target_size: int) -> int:
@@ -204,7 +250,7 @@ def _remember(url, tile):
 
 
 def _fetch_and_compose(satellite: str, color: str, scale: int,
-                       time_code: int, force: bool = False, layers=None, attempts=4) -> str | None:
+                       time_code: int, force: bool = False, layers=None, attempts=4, allow_patch=False) -> str | None:
     """下载指定时刻的瓦片并拼接为整盘影像，返回缓存路径。
 
     cache 路径 = SATELLITE_CACHE_DIR/complete/{satellite}_{color}_{scale}_{time_code}.jpg
@@ -237,6 +283,9 @@ def _fetch_and_compose(satellite: str, color: str, scale: int,
     full_w = full_h = tilesize * tiles_n
     canvas = Image.new("RGB", (full_w, full_h))
 
+    # Only the live 4x4 geostationary grid has a fixed, compatible footprint.
+    patchable = allow_patch and tiles_n == 4 and not satellite.startswith("jpss")
+    missing = []
     cancelled = threading.Event()
 
     def _fetch(row, col):
@@ -277,11 +326,16 @@ def _fetch_and_compose(satellite: str, color: str, scale: int,
                 with future.result() as tile:
                     canvas.paste(tile, (col * tilesize, row * tilesize))
             except Exception as exc:
+                if patchable and len(missing) < 4:
+                    missing.append((row, col))
+                    continue
                 cancelled.set()
                 for other in pending:
                     other.cancel()
                 logger.warning("缺少瓦片 %s,%s，放弃本帧: %s", row, col, exc)
                 return None
+    if missing:
+        return _patch_missing(canvas, cache_path, missing, tilesize)
     if (layers or satellite.startswith("jpss")) and not canvas.getbbox():
         return None
     with staged_file(cache_path) as tmp:
@@ -312,7 +366,7 @@ def _composite(sat, layers, scale, force):
     if not slots:
         raise ValueError("所选图层没有共同观测时刻，请更换图层")
     scale = min(scale, *(CATALOG[sat][1][k][2] for k, _ in active))
-    return _fetch_and_compose(sat, active[0][0], scale, max(slots), force=force, layers=active)
+    return _fetch_and_compose(sat, active[0][0], scale, max(slots), force=force, layers=active, allow_patch=True)
 
 
 def fetch_satellite_image(
@@ -368,13 +422,13 @@ def fetch_satellite_image(
                 return _jma_image(code, item["product"])
             if item["provider"] == "NOAA STAR":
                 return _noaa_image(satellite, target_size, code, force)
-            return _fetch_and_compose(satellite, color, scale, code, force=force)
+            return _fetch_and_compose(satellite, color, scale, code, force=force, allow_patch=True)
         quicklook = quicklook and color == "natural_color" and (
             satellite == "himawari" or (satellite == "gk2a" and allow_backup))
         noaa = satellite in ("goes-18", "goes-19") and color == "geocolor"
         if not smart and not quicklook and not noaa and (satellite != "gk2a" or not allow_backup):
             latest, _ = _get_time_code(satellite, color)
-            return _fetch_and_compose(satellite, color, scale, latest, force=force)
+            return _fetch_and_compose(satellite, color, scale, latest, force=force, allow_patch=True)
 
         sources = [satellite]
         if satellite == "gk2a":
@@ -424,7 +478,7 @@ def fetch_satellite_image(
                     result = _jma_image(code, jma_product)
                 else:
                     level = _calc_scale(sat, target_size)
-                    result = _fetch_and_compose(sat, color, level, code, force=force, attempts=2 if smart else 4)
+                    result = _fetch_and_compose(sat, color, level, code, force=force, attempts=2 if smart else 4, allow_patch=True)
                     if not result and smart and level >= 2:
                         # Same satellite, same observation, 4 tiles instead of 16.
                         result = _fetch_and_compose(sat, color, level - 1, code, force=force, attempts=2)

@@ -9,7 +9,7 @@ from categorizer import categorize_image
 from wallpaper import apply_wallpaper
 from providers import GEOSTATIONARY_SATELLITES, fetch_satellite_image, fetch_sdo_image
 from archive import archive_frame
-from providers.geostationary import observation_label, satellite_frame_info, reduced_frame
+from providers.geostationary import observation_label, satellite_frame_info, reduced_frame, patch_info
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ def check_and_update_satellite() -> bool:
     # 时间流逝归档（旁路动作）
     sat, name, provider = satellite_frame_info(path, sat)
     try:
-        if (provider != "JMA" and not config.get("satellite_layers")
+        if (provider != "JMA" and not patch_info(path) and not config.get("satellite_layers")
                 and not reduced_frame(path, {"route":config.get("satellite_route"), "target_size":size})):
             archive_frame(sat, path)
     except Exception:

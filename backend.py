@@ -25,7 +25,7 @@ from nasa_api import fetch_apod_range, download_image, ApodImage
 from categorizer import categorize_image, get_category_name, get_all_category_keys
 from wallpaper import apply_wallpaper, layout_settings, _get_screen_size
 from scheduler import RefreshLoop, check_and_update
-from providers.geostationary import reduced_frame, source_catalog, inspect_sources, layer_stack, CATALOG, product_id
+from providers.geostationary import patch_info, reduced_frame, source_catalog, inspect_sources, layer_stack, CATALOG, product_id
 from providers.geostationary import observation_label, observation_time, _calc_scale, satellite_frame_info, JMA_PRODUCTS
 from startup import set_startup
 from providers import GEOSTATIONARY_SATELLITES, SDO_BANDS, fetch_satellite_image, fetch_sdo_image
@@ -462,7 +462,7 @@ class RealEarthBackend:
             elif options.get("layers"):
                 labels = CATALOG[sat][1]
                 name += " · " + labels[options["layers"][0][0]][0]
-            elif provider != "JMA":
+            elif provider != "JMA" and not patch_info(path):
                 archive_frame(sat, path)
             key = f"sat_{sat}"
         else:
@@ -500,8 +500,9 @@ class RealEarthBackend:
                     self.sat_image_path = frame["path"]
                 else:
                     self.sdo_image_path = frame["path"]
-            return dict(ok=True, unchanged=bool(same), image=preview, title=frame["title"], meta=frame["meta"],
-                        status=("暂无新观测 · " if same else "已更新 · ") + frame["title"])
+            patched = source == "sat" and bool(patch_info(frame["path"]))
+            return dict(ok=True, unchanged=bool(same), patched=patched, image=preview, title=frame["title"], meta=frame["meta"],
+                        status=("临时补图，等待更新 · " if patched else "暂无新观测 · " if same else "已更新 · ") + frame["title"])
         except ValueError as exc:
             if options.get("layers"):
                 return {"ok": False, "msg": str(exc)}
@@ -784,7 +785,7 @@ class RealEarthBackend:
             result = self._fetch(source, auto=True)
             if source == "sat" and (not sync or pinned == options):
                 period = self.config.get("satellite_refresh_interval", 10) * 60
-                if not result["ok"] or result.get("unchanged"):
+                if not result["ok"] or result.get("unchanged") or result.get("patched"):
                     period = min(period, 60)
                 self._clock.configure("sat", period, self.sat_auto_refresh)
             if result["ok"]:
@@ -794,6 +795,11 @@ class RealEarthBackend:
             if sync and pinned:
                 if pinned != options:
                     frame = self._download(source, pinned)
+                    if source == "sat":
+                        period = self.config.get("satellite_refresh_interval", 10) * 60
+                        if not frame or patch_info(frame["path"]):
+                            period = min(period, 60)
+                        self._clock.configure("sat", period, self.sat_auto_refresh)
                 else:
                     with self._lock:
                         frame = self._frames.get(source) if result["ok"] else None
