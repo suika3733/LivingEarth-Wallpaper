@@ -1,0 +1,42 @@
+name: Verify imagery source
+on:
+  push:
+    branches: [diagnostics/disk-products]
+permissions: {}
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: pip install pillow requests
+      - shell: python
+        run: |
+          import requests,io,re,concurrent.futures as cf
+          from PIL import Image
+          def probe(u):
+           try:
+            r=requests.get(u,timeout=15)
+            v=r.text[:90] if not r.content.startswith((b'\xff\xd8',b'\x89PNG')) else Image.open(io.BytesIO(r.content)).size
+            if isinstance(v,str) and 'Index of' in r.text[:500]:v=re.findall('href="([^"]+)"',r.text)[-10:]
+            print("CHECK",u,r.status_code,r.headers.get("Last-Modified"),repr(v))
+           except Exception as e: print("CHECK",u,str(e)[:70])
+          
+          def check(sat):
+           u='https://cdn.star.nesdis.noaa.gov/GOES'+sat+'/ABI/FD/GEOCOLOR/'
+           links=re.findall('href="([0-9]{11}_[^"]+jpg)"',requests.get(u,timeout=15).text)
+           print("CHECK",links[-7:])
+           for w in ['678','1808','5424']:
+            probe(u+[l for l in links if l.endswith('x'+w+'.jpg')][-1])
+          def cira(sat):
+           c='geocolor'
+           t=str(requests.get('https://rammb-slider.cira.colostate.edu/data/json/'+sat+'/full_disk/'+c+'/latest_times.json',timeout=10).json()['timestamps_int'][0])
+           probe(f'https://rammb-slider.cira.colostate.edu/data/imagery/{t[:4]}/{t[4:6]}/{t[6:8]}/{sat}---full_disk/{c}/{t}/00/000_000.png')
+          def page(u):
+           t=requests.get(u,timeout=10).text
+           print('CHECK',u,[i[:160] for i in t.splitlines() if any(s in i.lower() for s in ['gk2a_','satellite/','satellite.js','gk2a.js','/sat/','_fd_', 'fd_rgb','/satellite','fd_'])][-12:])
+          with cf.ThreadPoolExecutor(5) as pool:
+           for sat in ['18','19']:pool.submit(check,sat)
+           for sat in ['goes-19','goes-18','gk2a','himawari','meteosat-9','meteosat-0deg']:pool.submit(cira,sat)
+           for u in ['https://www.weather.go.kr/w/image/sat/gk2a.do','https://www.cwa.gov.tw/V8/C/W/OBS_Sat.html','https://www.hko.gov.hk/en/wxinfo/intersat/satellite/sate.htm']:pool.submit(page,u)
+           for u in ['https://www.data.jma.go.jp/mscweb/data/himawari/img/fd_/fd__tre_0100.jpg','https://www.data.jma.go.jp/mscweb/data/himawari/img/fd_/fd__trm_0100.jpg','https://www.ssec.wisc.edu/data/geo/images/himawari09/latest_himawari09_rgb_fd.jpg','https://www.data.jma.go.jp/mscweb/data/himawari/img/fd_/fd__b13_0100.jpg','https://www.cwa.gov.tw/Data/satellite/FDK_VIS_TRGB_2750/FDK_VIS_TRGB_2750.jpg']:pool.submit(probe,u)
+          
