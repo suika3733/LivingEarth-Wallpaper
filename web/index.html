@@ -62,6 +62,12 @@
         </nav>
 
         <div class="sidebar-bottom">
+          <button type="button" class="side-btn" id="station-open">
+            <svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7"><circle cx="12" cy="12" r="6"/><ellipse cx="12" cy="12" rx="12" ry="4" transform="rotate(-35 12 12)"/></svg>天宫追踪
+          </button>
+          <button type="button" class="side-btn" id="release-open">
+            <svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>检查更新
+          </button>
           <div class="side-btn" id="btn-settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 00-.1-1l2-1.5-2-3.5-2.3 1a7 7 0 00-1.7-1l-.3-2.5h-4l-.3 2.5a7 7 0 00-1.7 1l-2.3-1-2 3.5 2 1.5a7 7 0 000 2l-2 1.5 2 3.5 2.3-1a7 7 0 001.7 1l.3 2.5h4l.3-2.5a7 7 0 001.7-1l2.3 1 2-3.5-2-1.5a7 7 0 00.1-1z"/></svg>
             <span>设置</span>
@@ -476,6 +482,29 @@
     </section>
   </div>
 
+  <div class="modal-overlay" id="release-modal">
+    <div class="modal">
+      <div class="modal-header"><div class="modal-title">软件更新 · GitHub Releases</div><button class="modal-close" data-close>✕</button></div>
+      <div class="modal-body">
+        <strong id="release-message" role="status"></strong>
+        <div class="form-hint" id="release-notes"></div>
+        <progress id="release-bar" hidden max="100"></progress>
+        <button id="release-install" class="btn btn-primary" hidden>下载、校验并重启</button>
+      </div>
+    </div>
+  </div>
+  <div class="modal-overlay" id="station-modal">
+    <div class="modal station-panel">
+      <div class="modal-header"><div class="modal-title">天宫空间站 · 天和核心舱</div><button class="modal-close" data-close>✕</button></div>
+      <div class="modal-body">
+        <strong id="station-message" role="status">正在获取轨道…</strong>
+        <canvas id="station-map" width="1440" height="720" aria-label="天宫星下点和前后各 45 分钟地面轨迹"></canvas>
+        <div class="station-key"><span>━━ 过去 45 分钟</span><span>● 当前星下点</span><span>┄┄ 未来 45 分钟</span></div>
+        <div class="form-hint" id="orbit-time"></div>
+        <div class="form-hint">CelesTrak · NORAD 48274 · SGP4 推算，每 15 秒刷新。底图 Natural Earth。可在设置中将轨迹叠加到卫星壁纸。</div>
+      </div>
+    </div>
+  </div>
   <div class="modal-overlay" id="settings-modal">
     <div class="modal">
       <div class="modal-header">
@@ -503,6 +532,10 @@
             <button type="button" id="wp-center">居中</button>
             <button type="button" id="wp-reset">重置</button>
           </div></div>
+          <div class="scene-presets">
+            <button data-scene="100,0,0">全景</button><button data-scene="170,-50,0">半球</button>
+            <button data-scene="205,0,70">地球弧面</button><button data-scene="300,0,136">地平线</button>
+          </div>
           <div class="wp-preview" id="wp-preview">
             <div id="wp-preview-img"></div>
             <div class="wp-preview-cross"></div>
@@ -520,11 +553,26 @@
             </div>
             <div class="slider-row">
               <label class="slider-label" for="set-pos-y">垂直</label>
-              <input class="range" type="range" id="set-pos-y" min="-50" max="50" value="0" />
+              <input class="range" type="range" id="set-pos-y" min="-150" max="150" value="0" />
               <output class="slider-val" id="set-pos-y-val" for="set-pos-y">0%</output>
             </div>
           </div>
           <div class="form-hint" id="layout-note"></div>
+          <div class="scene-fields">
+            <label><input id="stars" type="checkbox"> 模拟星空</label>
+            <label><input id="tiangong" type="checkbox"> 天宫轨迹</label>
+            <label><input id="city_enabled" type="checkbox"> 城市标记</label>
+          </div>
+          <div id="city-fields" hidden>
+            <div class="scene-fields"><input class="text-input" id="city_name" placeholder="城市名称" maxlength="28"><button class="btn btn-toggle" id="city-find">查询坐标</button></div>
+            <select class="text-input" id="city-list" aria-label="选择城市" hidden></select>
+            <div class="scene-fields">
+              <input class="text-input" aria-label="纬度" id="city_lat" type="number" min="-90" max="90" step="any" placeholder="纬度 ±90">
+              <input class="text-input" aria-label="经度" id="city_lon" type="number" min="-180" max="180" step="any" placeholder="经度 ±180">
+            </div>
+            <div class="form-hint" id="city-msg">可手填坐标。点击查询仅将城市名发送给 Open-Meteo（GeoNames）。</div>
+          </div>
+          <div class="form-hint">图层仅用于非平铺卫星壁纸，随壁纸刷新。背面或裁剪范围外的标记会隐藏。位置为整盘投影估算。</div>
           <div class="form-hint">保存后重新点击「设为壁纸」或等待自动更新。</div>
         </div>
         <div class="form-row toggle-row">
@@ -597,6 +645,7 @@
         </div>
       </div>
       <div class="modal-footer">
+        <button class="btn btn-toggle" id="set-apply-earth">保存并设为卫星壁纸</button>
         <button class="btn btn-primary" id="set-save">保存</button>
       </div>
     </div>
@@ -647,6 +696,8 @@
     </div>
   </div>
 
+  <script src="land.js"></script>
+  <script src="earth.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

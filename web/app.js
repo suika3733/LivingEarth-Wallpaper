@@ -172,6 +172,11 @@
 
   function renderSettings(settings) {
     state.settings = settings;
+    for (const id of ["stars","tiangong","city_enabled"]) $(id).checked = !!settings[id];
+    for (const id of ["city_name","city_lat","city_lon"]) $(id).value = settings[id] ?? "";
+    $("city-fields").hidden = !$("city_enabled").checked;
+    $("city-list").hidden = true;
+    $("wp-preview").classList.toggle("star-sample", !!settings.stars);
     syncSeg("set-style-seg", settings.wallpaper_style);
     $("set-apikey").value = settings.api_key || "";
     setSwitch("set-auto-update", settings.auto_update);
@@ -307,6 +312,14 @@
       $("set-pos-x").value = $("set-pos-y").value = 0;
       changeLayout();
     };
+    document.querySelectorAll("[data-scene]").forEach(button => button.onclick = () => {
+      syncSeg("set-style-seg", "fit");
+      const [zoom,x,y] = button.dataset.scene.split(",");
+      $("set-scale").value = zoom;
+      $("set-pos-x").value = x;
+      $("set-pos-y").value = y;
+      changeLayout();
+    });
     $("wp-reset").onclick = () => {
       syncSeg("set-style-seg", "fit");
       $("set-scale").value = 100;
@@ -1187,9 +1200,18 @@
     bindSeg("set-style-seg", changeLayout);
     bindLayout();
     bindWatermarkControls();
+    $("set-apply-earth").onclick = async () => {
+      if (!await $("set-save").onclick()) return;
+      if (state.source !== "satellite") switchSource("satellite");
+      if (!$("sat-img").classList.contains("show")) await $("sat-fetch").onclick();
+      if ($("sat-img").classList.contains("show")) await doWallpaper("set_sat_wallpaper");
+    };
     $("set-save").onclick = async () => {
       const style = activeVal("set-style-seg") || "fill";
       const s = {
+        stars: $("stars").checked, tiangong: $("tiangong").checked,
+        city_enabled: $("city_enabled").checked, city_name: $("city_name").value,
+        city_lat: $("city_lat").value, city_lon: $("city_lon").value,
         api_key: $("set-apikey").value,
         wallpaper_style: style,
         desktop_layout_v2: state.relative,
@@ -1211,6 +1233,7 @@
       if (r.ok) {
         state.settings = { ...state.settings, ...s };
         closeModal("settings-modal");
+        return true;
       }
       else window.alert(r.msg || "设置保存失败");
     };

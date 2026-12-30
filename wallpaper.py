@@ -1,5 +1,7 @@
 """Windows 壁纸设置 - 支持壁纸样式控制和图片水印"""
 import ctypes
+import math
+import random
 import logging
 import os
 import re
@@ -182,7 +184,7 @@ def layout_settings(cfg):
             return default
     return {"desktop_zoom": number("desktop_zoom", 20, 300, 100),
             "desktop_x": number("desktop_x", -50, 50, 0),
-            "desktop_y": number("desktop_y", -50, 50, 0)}
+            "desktop_y": number("desktop_y", -150, 150, 0)}
 
 
 def _place_image(img, screen, style, x, y, zoom):
@@ -238,6 +240,91 @@ def _desktop_canvas(img, screen, style, pos_x, pos_y, scale, relative=False):
     return canvas
 
 
+# Nominal sub-satellite longitudes, in degrees east, for full-disk products.
+ORIGINS = {"himawari": 140.7, "gk2a": 128.2, "goes-18": -137.0, "goes-19": -75.2,
+           "meteosat-0deg": 0, "meteosat-9": 45.5}
+
+
+def project(sat, lat, lon):
+    # Forward geostationary scan angles on the WGS84 ellipsoid.
+    phi, delta = math.radians(lat), math.radians(lon - ORIGINS[sat])
+    n = 6378.137 / math.sqrt(1 - .00669438 * math.sin(phi)**2)
+    x = n * math.cos(phi) * math.cos(delta)
+    if x * 42164 < 6378.137**2:
+        return None
+    y = n * math.cos(phi) * math.sin(delta)
+    z = n * .99330562 * math.sin(phi)
+    d = 42164 - x
+    half = .1534 if sat.startswith("meteosat") else .151872 if sat.startswith("goes") else .154
+    if sat.startswith("goes"):
+        a, b = math.atan2(y, math.hypot(d, z)), math.atan2(z, d)
+    else:
+        a, b = math.atan2(y, d), math.atan2(z, math.hypot(d, y))
+    return (.5 + a / (2*half), .5 - b / (2*half))
+
+
+def decorate(canvas, original, layout, sat, cfg):
+    w, h = canvas.size
+    style, px, py, zoom, *relative = layout
+    if style == "tile":
+        return
+    if relative:
+        dim = (min if style == "fit" else max)(w, h)
+        tw, th = [(v * zoom / 100) for v in ((w,h) if style == "stretch" else (dim,dim))]
+        cx, cy = w*(.5+px/100), h*(.5+py/100)
+    elif _is_custom_position(px, py, zoom) or style == "center":
+        tw = th = original * zoom / 50
+        cx, cy = (w-tw)*px/100 + tw/2, (h-th)*py/100 + th/2
+    else:
+        dim = (min if style == "fit" else max)(w, h)
+        tw, th = (w,h) if style == "stretch" else (dim,dim)
+        cx, cy = w/2, h/2
+    draw = ImageDraw.Draw(canvas)
+    if cfg.get("stars"):
+        rng = random.Random(1709)
+        for _ in range(w*h//950):
+            x,y = rng.randrange(w),rng.randrange(h)
+            if ((x-cx)/tw)**2 + ((y-cy)/th)**2 < .501**2 or max(canvas.getpixel((x,y))) > 20:
+                continue
+            v = int(48 + 187 * rng.random()**4)
+            if v > 225:
+                draw.line((x-1,y,x+1,y), fill=(50,70,100))
+                draw.line((x,y-1,x,y+1), fill=(50,70,100))
+            draw.point((x,y), fill=(v*8//10,v*9//10,v))
+
+    def xy(lat, lon, *_):
+        point = project(sat, lat, lon)
+        if point:
+            return (cx+(point[0]-.5)*tw, cy+(point[1]-.5)*th)
+
+    def mark(point, label, color):
+        if not point:
+            return
+        x,y = point
+        if not (0 <= x < w and 0 <= y < h):
+            return
+        radius = max(4, round(h/210))
+        draw.ellipse((x-radius,y-radius,x+radius,y+radius), fill=color, outline="white", width=2)
+        font = _font(_CJK, max(13, round(h/70)))
+        width = draw.textlength(label, font=font)
+        left = x+radius+6 if x+width+radius+10<w else max(2,x-width-radius-6)
+        draw.text((left,max(1,min(y-12,h-28))),label,fill=color,font=font,
+                  stroke_width=2,stroke_fill="#061322")
+
+    orbit = cfg.get("_track", {})
+    if cfg.get("tiangong") and orbit.get("ok"):
+        prev = None
+        for i, p in enumerate(orbit["points"]):
+            point = xy(*p)
+            if point and prev and (i<=90 or i%2):
+                draw.line([prev,point], fill="#58dcff" if i<=90 else "#fae5a0", width=max(2,h//650))
+            prev = point
+        mark(xy(*orbit["current"]), "天宫 · "+orbit["time"], "#ffdc78")
+    if cfg.get("city_enabled"):
+        label = f'{cfg["city_name"]}  {cfg["city_lat"]:.2f}°, {cfg["city_lon"]:.2f}°'
+        mark(xy(cfg["city_lat"],cfg["city_lon"]),label,"#8fffd8")
+
+
 def apply_wallpaper(path, key, config, *, left_text, right_text, output_key):
     layout = (config.get("wallpaper_style", "fill"), config.get("wallpaper_pos_x", 50),
               config.get("wallpaper_pos_y", 50), config.get("wallpaper_scale", 50))
@@ -249,6 +336,17 @@ def apply_wallpaper(path, key, config, *, left_text, right_text, output_key):
         else:
             layout = (layout[0], values["desktop_x"], values["desktop_y"],
                       values["desktop_zoom"], True)
+    sat = key.removeprefix("sat_")
+    if sat in ORIGINS and layout[0] != "tile" and any(config.get(k) for k in ("stars","city_enabled","tiangong")):
+        with Image.open(path) as raw:
+            canvas = _desktop_canvas(raw.convert("RGB"), _get_screen_size(), *layout)
+            decorate(canvas, raw.width, layout, sat, config)
+        target = _WATERMARK_DIR / f"{sat}_scene.jpg"
+        canvas.save(target, quality=97, subsampling=0)
+        if config.get("watermark", True):
+            target = watermark_image(str(target), left_text=left_text, right_text=right_text,
+                                     output_key=output_key, settings=watermark_settings(config))
+        return set_wallpaper(str(target), key, style="center")
     if config.get("watermark", True):
         marked = watermark_image(path, left_text=left_text, right_text=right_text,
                                  output_key=output_key, desktop=layout,

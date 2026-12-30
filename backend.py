@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import threading
+import orbit
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -479,6 +480,7 @@ class RealEarthBackend:
                 and (source != "sdo" or self.sdo_auto_refresh))
 
     def _apply(self, source, frame=None, revision=None):
+        track = orbit.track() if source == "sat" and self.config.get("tiangong") else {}
         with self._lock:
             if revision is not None and not self._can_sync(source, revision):
                 return {"ok": False, "msg": "已跳过自动更新"}
@@ -493,9 +495,9 @@ class RealEarthBackend:
                 if revision is not None and self._last_sat:
                     options, last, old_path, settings = self._last_sat
                     if options == frame["options"] and settings == self.get_settings():
-                        if observed < last or (observed == last and old_path == frame["path"]):
+                        if observed < last or (observed == last and old_path == frame["path"] and not track.get("ok")):
                             return {"ok": True, "msg": f"暂无更新，保留 {last:%H:%M} 观测的影像"}
-            if not apply_wallpaper(frame["path"], frame["key"], self.config,
+            if not apply_wallpaper(frame["path"], frame["key"], dict(self.config, _track=track),
                                    left_text="来源: " + frame["title"],
                                    right_text=frame["stamp"], output_key=frame["key"]):
                 return {"ok": False, "msg": "壁纸设置失败"}
@@ -766,6 +768,12 @@ class RealEarthBackend:
 
     def get_settings(self):
         return {
+            "stars": self.config.get("stars", False),
+            "tiangong": self.config.get("tiangong", False),
+            "city_enabled": self.config.get("city_enabled", False),
+            "city_name": self.config.get("city_name", ""),
+            "city_lat": self.config.get("city_lat", ""),
+            "city_lon": self.config.get("city_lon", ""),
             "api_key": self.config.get("api_key", DEFAULT_API_KEY),
             "wallpaper_style": self.config.get("wallpaper_style", "fill"),
             "wallpaper_pos_x": self.config.get("wallpaper_pos_x", 50),
@@ -788,6 +796,15 @@ class RealEarthBackend:
         changes.update({key: s[key] for key in changes if key in s})
         if changes.get("jma_product") not in JMA_PRODUCTS:
             changes["jma_product"] = "trm"
+        changes["city_name"] = str(changes["city_name"]).strip()[:28]
+        if changes["city_enabled"]:
+            try:
+                lat, lon = float(changes["city_lat"]), float(changes["city_lon"])
+                if not changes["city_name"] or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                    raise ValueError
+                changes.update(city_lat=lat, city_lon=lon)
+            except (ValueError, TypeError):
+                return {"ok": False, "msg": "请输入城市名称和有效的纬度（±90）、经度（±180）"}
         changes.update(watermark_settings(changes))
         changes.update(layout_settings(changes))
         changes["api_key"] = (changes["api_key"] or "").strip() or DEFAULT_API_KEY

@@ -44,6 +44,13 @@
 - 亚太自然色模式可在设置中开启 [日本气象厅 JMA](https://www.data.jma.go.jp/mscweb/data/himawari/sat_img.php?area=fd_) 快报（日夜合成、真彩增强、红外 B13）。整图 601×601，不归档。
 - 每 10 分钟自动刷新
 
+### 卫星构图与空间站追踪
+
+- 设置 → 壁纸位置与大小，可选全景、半球、弧面或地平线，以及模拟星空、城市坐标和天宫轨迹。图层适用于非平铺静态卫星壁纸，位置基于整盘投影估算。
+- 城市坐标可以手填，点击查询会向 [Open-Meteo / GeoNames](https://open-meteo.com/en/docs/geocoding-api) 发送城市名。
+- 天宫追踪使用 [CelesTrak](https://celestrak.org/) 天和核心舱轨道参数（48274）与 SGP4 推算星下点，底图来自 [Natural Earth](https://www.naturalearthdata.com/) 1:110m Land。地图显示前后各 45 分钟的轨迹。
+- 检查更新通过 GitHub Releases 查询正式版，确认后校验更新包并重启，旧版备份为 .exe.bak。
+
 ### 数据源管理中心
 
 打开「卫星影像 → 数据源管理中心」，按区域筛选或按延迟、分辨率、响应时间排序。面板打开时每分钟查询时间列表，延迟按观测时刻计算，响应时间只统计查询耗时。橙色表示观测已超过或达到 60 分钟。查询成功不保证图片完整。

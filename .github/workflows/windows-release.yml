@@ -49,6 +49,12 @@ jobs:
           node --check web/app.js
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --check web/earth.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install playwright
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/ui_earth.py
       - name: Build and verify standalone EXE
         shell: pwsh
         run: |

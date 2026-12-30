@@ -7,6 +7,9 @@ import os
 import sys
 
 import webview
+import threading
+import updates
+import orbit
 
 from backend import RealEarthBackend
 from tray import SystemTray
@@ -23,6 +26,7 @@ class Api:
 
     def __init__(self):
         self._backend = RealEarthBackend()
+        self._updating = threading.Lock()
         self._window_ref = None  # 下划线前缀，避免 pywebview 递归暴露
         self._maximized = False
         self._tray = None
@@ -173,6 +177,31 @@ class Api:
     def save_settings(self, s):
         return self._backend.save_settings(s)
 
+    def track_station(self):
+        return orbit.track()
+
+    def search_city(self, query):
+        return orbit.cities(query)
+
+    def check_release(self):
+        try:
+            return updates.latest()
+        except Exception:
+            return dict(ok=False, msg="无法获取正式版信息，请检查 GitHub 连接后重试")
+
+    def install_release(self, tag):
+        if not self._updating.acquire(blocking=False):
+            return dict(ok=False, msg="正在更新")
+        try:
+            def progress(percent):
+                self._backend._eval_js(f"window.updateProgress({percent})")
+            updates.launch_update(tag, progress)
+        except Exception as exc:
+            self._updating.release()
+            return dict(ok=False, msg=str(exc) if type(exc) is ValueError else
+                        "更新未完成，请检查网络、程序目录写权限和剩余空间")
+        return self.quit_app()
+
     def get_status(self):
         return self._backend.get_status()
 
@@ -233,7 +262,7 @@ def smoke_test():
     from PIL import Image
     from export import _export_mp4, _export_gif
     from config import APP_VERSION
-    for name in ("index.html", "app.js", "styles.css", "logo.png"):
+    for name in ("index.html", "app.js", "earth.js", "land.js", "styles.css", "logo.png"):
         if not Path(resource_path(os.path.join("web", name))).is_file():
             raise RuntimeError("缺少界面文件 " + name)
     with Image.open(resource_path("docs/app.ico")) as icon:
@@ -255,7 +284,20 @@ def smoke_test():
 
 if __name__ == "__main__":
     try:
-        if "--self-test" in sys.argv:
+        if "--finish-update" in sys.argv and getattr(sys, "frozen", False):
+            from pathlib import Path
+            try:
+                updates.replace_and_restart(Path(sys.executable).resolve())
+            except Exception:
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(None, "无法替换或启动程序，请检查原目录及 .bak 备份。", "LivingEarth 更新", 16)
+                raise
+        elif len(sys.argv) == 3 and sys.argv[1] == "--clean-update" and getattr(sys, "frozen", False):
+            from pathlib import Path
+            threading.Thread(target=updates.clean_stage, args=(Path(sys.executable).resolve(), sys.argv[2]),
+                             daemon=True).start()
+            main()
+        elif "--self-test" in sys.argv:
             smoke_test()
         else:
             main()
