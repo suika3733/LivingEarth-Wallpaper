@@ -25,7 +25,7 @@ from nasa_api import fetch_apod_range, download_image, ApodImage
 from categorizer import categorize_image, get_category_name, get_all_category_keys
 from wallpaper import apply_wallpaper, layout_settings, _get_screen_size
 from scheduler import RefreshLoop, check_and_update
-from providers.geostationary import source_catalog, inspect_sources, layer_stack, CATALOG, product_id
+from providers.geostationary import reduced_frame, source_catalog, inspect_sources, layer_stack, CATALOG, product_id
 from providers.geostationary import observation_label, observation_time, _calc_scale, satellite_frame_info, JMA_PRODUCTS
 from startup import set_startup
 from providers import GEOSTATIONARY_SATELLITES, SDO_BANDS, fetch_satellite_image, fetch_sdo_image
@@ -79,7 +79,7 @@ class RealEarthBackend:
         self.satellite_size = self.config.get("satellite_size", 1080)
         self.sat_image_path = None
         self.satellite_route = self.config.get("satellite_route", "auto")
-        if self.satellite_route not in (*source_catalog(self.satellite_size), "asia-fast", "asia-hd"):
+        if self.satellite_route not in (*source_catalog(self.satellite_size), "asia-fast", "asia-hd", "asia-balanced"):
             self.satellite_route = "auto"
         self.satellite_layers = self.config.get("satellite_layers") or []
         if self.satellite_layers:
@@ -344,9 +344,9 @@ class RealEarthBackend:
     def select_source(self, route):
         if route == "auto":
             self._select("sat", satellite_route="auto")
-        elif route in ("asia-fast", "asia-hd"):
+        elif route in ("asia-fast", "asia-hd", "asia-balanced"):
             sat = self.satellite_id if self.satellite_id in ("himawari", "gk2a") else "himawari"
-            color = "natural_color" if route == "asia-fast" else self.satellite_color
+            color = "natural_color" if route in ("asia-fast", "asia-balanced") else self.satellite_color
             self._select("sat", satellite_route=route, satellite_id=sat, satellite_color=color)
         else:
             item = source_catalog(self.satellite_size).get(route)
@@ -389,7 +389,7 @@ class RealEarthBackend:
             "route": self.satellite_route,
             "catalog": list(source_catalog(self.satellite_size).values()),
             "provider": "自定义图层" if layers else row["provider"] if row else {
-                "asia-hd": "亚太高清", "asia-fast": "亚太实时"}.get(self.satellite_route, "自动择新"),
+                "asia-balanced": "亚太均衡", "asia-hd": "亚太高清", "asia-fast": "亚太实时"}.get(self.satellite_route, "自动择新"),
             "name": info.get("name", self.satellite_id),
             "agency": info.get("agency", ""),
             "region": info.get("region", "-"),
@@ -456,7 +456,10 @@ class RealEarthBackend:
             now = datetime.now().astimezone()
             delay = max(0, int((now - observed).total_seconds() / 60))
             meta = f"{provider} · {stamp} · 检查 {now:%H:%M} · {delay} 分钟前观测"
-            if options.get("layers"):
+            if reduced_frame(path, options):
+                with Image.open(path) as im:
+                    meta += f" · 临时 {im.width}px"
+            elif options.get("layers"):
                 labels = CATALOG[sat][1]
                 name += " · " + labels[options["layers"][0][0]][0]
             elif provider != "JMA":

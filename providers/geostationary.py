@@ -6,6 +6,8 @@
 
 import datetime
 import hashlib
+import threading
+from collections import OrderedDict
 from .products import CATALOG
 from email.utils import parsedate_to_datetime
 from io import BytesIO
@@ -15,7 +17,8 @@ import re
 import time
 from storage import staged_file
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import urllib.error
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 from pathlib import Path
 
 from PIL import Image
@@ -81,11 +84,58 @@ def product_path(sat, product, separator="/"):
     return f"{sat.split('-')[0] if sat.startswith('jpss') else sat}{separator}{sector}/{key}"
 
 
-def _times(sat, product):
-    url = f"{RAMMB_BASE}/data/json/{product_path(sat, product)}/latest_times.json"
+SLIDER = "https://slider.cira.colostate.edu"
+_tile_cache = OrderedDict()
+_cache_lock = threading.Lock()
+_cache_bytes = 0
+
+
+def _index(host, path):
+    url = f"{host}/data/json/{path}/latest_times.json"
     req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
-    with urllib.request.urlopen(req, timeout=15) as f:
-        return {int(t) for t in json.load(f)["timestamps_int"]}
+    with urllib.request.urlopen(req, timeout=10) as f:
+        data = json.load(f)
+    ceiling = int(datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S"))
+    result = set()
+    for stamp in data["timestamps_int"]:
+        try:
+            if not re.fullmatch("[0-9]{14}", str(stamp)) or int(stamp) > ceiling:
+                continue
+            datetime.datetime.strptime(str(stamp), "%Y%m%d%H%M%S")
+            result.add(int(stamp))
+        except ValueError:
+            continue
+    if not result:
+        raise ValueError("时间列表为空或观测时间异常")
+    return result
+
+
+def _times(sat, product):
+    path = product_path(sat, product)
+    pool = ThreadPoolExecutor(max_workers=2)
+    try:
+        first = pool.submit(_index, RAMMB_BASE, path)
+        done, pending = wait([first], timeout=1.5)
+        if done and not first.exception():
+            cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=35)
+            if max(first.result()) >= int(cutoff.strftime("%Y%m%d%H%M%S")):
+                return first.result()
+            # A stale CDN listing may lag a second copy of the same product.
+            other = pool.submit(_index, SLIDER, path)
+            done, _ = wait([other], timeout=3)
+            if done and not other.exception():
+                return first.result() | other.result()
+            return first.result()
+        second = pool.submit(_index, SLIDER, path)
+        pending = {first, second}
+        while pending:
+            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            valid = [job.result() for job in done if not job.exception()]
+            if valid:
+                return set.union(*valid)
+        raise OSError("CIRA 两个入口均未返回有效时间列表")
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _get_time_code(satellite: str, color: str) -> tuple[int, str]:
@@ -121,17 +171,40 @@ def _build_url(satellite: str, scale: int, color: str, time_code: int) -> str:
     return f"{RAMMB_BASE}/data/imagery/{date}/{product_path(satellite, color, '---')}/{time_code}/0{scale}"
 
 
-def _download_tile(url: str) -> Image.Image:
-    """下载单个瓦片"""
+def _download_tile(url):
+    # Only immutable, timestamped tile paths are shared across retries.
     import requests
-    resp = requests.get(url, timeout=30)
-    resp.raise_for_status()
-    from io import BytesIO
-    return Image.open(BytesIO(resp.content))
+    key = url.split("/data/imagery/", 1)[-1]
+    with _cache_lock:
+        data = _tile_cache.get(key)
+    if data is None:
+        resp = requests.get(url, timeout=(6, 10))
+        resp.raise_for_status()
+        data = resp.content
+    tile = Image.open(BytesIO(data))
+    tile.load()
+    tile._source_bytes = data
+    return tile
+
+
+def _remember(url, tile):
+    global _cache_bytes
+    key = url.split("/data/imagery/", 1)[-1]
+    with _cache_lock:
+        if key in _tile_cache:
+            _tile_cache.move_to_end(key)
+            return
+        data = getattr(tile, "_source_bytes", None)
+        if not data:
+            return
+        _tile_cache[key] = data
+        _cache_bytes += len(data)
+        while _cache_bytes > 32 * 1024**2:
+            _cache_bytes -= len(_tile_cache.popitem(last=False)[1])
 
 
 def _fetch_and_compose(satellite: str, color: str, scale: int,
-                       time_code: int, force: bool = False, layers=None) -> str | None:
+                       time_code: int, force: bool = False, layers=None, attempts=4) -> str | None:
     """下载指定时刻的瓦片并拼接为整盘影像，返回缓存路径。
 
     cache 路径 = SATELLITE_CACHE_DIR/complete/{satellite}_{color}_{scale}_{time_code}.jpg
@@ -164,6 +237,8 @@ def _fetch_and_compose(satellite: str, color: str, scale: int,
     full_w = full_h = tilesize * tiles_n
     canvas = Image.new("RGB", (full_w, full_h))
 
+    cancelled = threading.Event()
+
     def _fetch(row, col):
         result = Image.new("RGB", (tilesize, tilesize))
         for base_url, opacity in urls:
@@ -176,14 +251,20 @@ def _fetch_and_compose(satellite: str, color: str, scale: int,
         return result
 
     def _read(url):
-        for attempt in range(4):
+        for attempt in range(attempts):
+            if cancelled.is_set():
+                raise OSError("已取消不完整帧")
+            endpoint = url if attempt % 2 == 0 else url.replace(RAMMB_BASE, SLIDER, 1)
             try:
-                with _download_tile(url) as tile:
+                with _download_tile(endpoint) as tile:
                     if tile.size != (tilesize, tilesize):
                         raise ValueError(f"瓦片尺寸异常 {tile.size}")
+                    _remember(endpoint, tile)
                     return tile.convert("RGBA")
-            except Exception:
-                if attempt == 3:
+            except Exception as exc:
+                if attempt + 1 == attempts or (attempt >= 1 and isinstance(exc, OSError)
+                                     and getattr(exc, "response", None) is not None
+                                     and exc.response.status_code == 404):
                     raise
                 time.sleep(0.35 * 2**attempt)
 
@@ -196,6 +277,7 @@ def _fetch_and_compose(satellite: str, color: str, scale: int,
                 with future.result() as tile:
                     canvas.paste(tile, (col * tilesize, row * tilesize))
             except Exception as exc:
+                cancelled.set()
                 for other in pending:
                     other.cancel()
                 logger.warning("缺少瓦片 %s,%s，放弃本帧: %s", row, col, exc)
@@ -273,10 +355,10 @@ def fetch_satellite_image(
         if layers:
             return _composite(satellite, layers, scale, force)
         asia = satellite in ("himawari", "gk2a")
-        smart = route in ("asia-hd", "asia-fast") and asia
+        smart = route in ("asia-hd", "asia-fast", "asia-balanced") and asia
         if smart:
             allow_backup = True
-            quicklook = route == "asia-fast"
+            quicklook = route in ("asia-fast", "asia-balanced")
         if not smart and route != "auto":
             item = source_catalog(target_size).get(route)
             if not item or (satellite, color) != (item["satellite"], item["color"]):
@@ -302,13 +384,20 @@ def fetch_satellite_image(
         now = datetime.datetime.now(datetime.timezone.utc)
         ceiling = int(now.strftime("%Y%m%d%H%M%S"))
         candidates = []
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        pool = ThreadPoolExecutor(max_workers=3)
+        try:
             jobs = {sat: pool.submit(_get_time_code, sat, color) for sat in sources}
             if noaa:
                 jobs["noaa"] = pool.submit(_noaa_latest, satellite, target_size)
             if quicklook:
                 jobs["jma"] = pool.submit(_jma_latest, now, jma_product)
+            done, pending = wait(jobs.values(), timeout=10)
+            if not any(not f.exception() for f in done):
+                wait(pending, timeout=9)
             for sat, job in jobs.items():
+                if not job.done():
+                    logger.warning("跳过本轮慢源 %s", sat)
+                    continue
                 try:
                     code = job.result()[0]
                     if 0 < code <= ceiling:
@@ -316,16 +405,29 @@ def fetch_satellite_image(
                 except Exception as exc:
                     logger.warning("%s 时间列表不可用: %s", sat, exc)
 
-        # Stable sorting preserves the selected satellite and HD on ties.
-        for sat, code in sorted(candidates, key=lambda item: item[1], reverse=True):
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+        # Sort by real timestamps. Within the balance window prefer current HD,
+        # then JMA, then older candidates if a download fails.
+        candidates.sort(key=lambda item: item[1], reverse=True)
+        if route == "asia-balanced" and len(candidates) > 1 and candidates[0][0] == "jma":
+            quick, hd = [datetime.datetime.strptime(str(code), "%Y%m%d%H%M%S").replace(
+                tzinfo=datetime.timezone.utc) for _, code in candidates[:2]]
+            if (now - hd).total_seconds() < 2400 and (quick - hd).total_seconds() < 1200:
+                candidates[0], candidates[1] = candidates[1], candidates[0]
+        for sat, code in candidates:
             try:
                 if sat == "noaa":
                     result = _noaa_image(satellite, target_size, code, force)
                 elif sat == "jma":
                     result = _jma_image(code, jma_product)
                 else:
-                    result = _fetch_and_compose(sat, color, _calc_scale(sat, target_size),
-                                                code, force=force)
+                    level = _calc_scale(sat, target_size)
+                    result = _fetch_and_compose(sat, color, level, code, force=force, attempts=2 if smart else 4)
+                    if not result and smart and level >= 2:
+                        # Same satellite, same observation, 4 tiles instead of 16.
+                        result = _fetch_and_compose(sat, color, level - 1, code, force=force, attempts=2)
                 if result:
                     return result
             except Exception as exc:
@@ -347,7 +449,7 @@ def _jma_request(slot, method, product="trm"):
     # JMA reuses the same HHMM filename every day. Check HEAD and GET separately.
     url = f"https://www.data.jma.go.jp/mscweb/data/himawari/img/fd_/fd__{product}_{slot:%H%M}.jpg"
     req = urllib.request.Request(url, method=method, headers={"Cache-Control": "no-cache"})
-    with urllib.request.urlopen(req, timeout=5) as response:
+    with urllib.request.urlopen(req, timeout=9) as response:
         modified = parsedate_to_datetime(response.headers["Last-Modified"])
         if not 0 <= (modified - slot).total_seconds() < 3600:
             raise ValueError("JMA 时次不匹配")
@@ -362,6 +464,9 @@ def _jma_latest(now, product="trm"):
         try:
             _jma_request(candidate, "HEAD", product)
             return int(candidate.strftime("%Y%m%d%H%M%S")), None
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
         except (ValueError, KeyError, TypeError):
             continue
     raise ValueError("无近期 JMA 快报")
@@ -390,6 +495,13 @@ def _jma_image(code, product="trm"):
     with staged_file(path) as tmp:
         Path(tmp).write_bytes(data)
     return str(path)
+
+
+def reduced_frame(path, options):
+    if options.get("route") not in ("asia-hd", "asia-fast", "asia-balanced"):
+        return False
+    match = re.fullmatch(r"(gk2a|himawari)_(natural_color|geocolor)_(\d+)_[0-9]{14}", Path(path).stem)
+    return bool(match and int(match[3]) < _calc_scale(match[1], options["target_size"]))
 
 
 def satellite_frame_info(path, requested):

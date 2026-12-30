@@ -221,6 +221,44 @@ class Fixes(unittest.TestCase):
             self.assertEqual(geo.fetch_satellite_image("gk2a", time_code=code(140),
                                                       allow_backup=True), "gk2a")
 
+    def test_index_failover_and_stale(self):
+        with patch.object(geo, "_index", side_effect=[OSError("timeout"), {20250101003000}]) as lookup:
+            self.assertEqual(geo._times("himawari", "natural_color"), {20250101003000})
+            self.assertEqual(lookup.call_args.args[0], geo.SLIDER)
+        with patch.object(geo, "_index", side_effect=[{20250101000000},{20250101001000}]):
+            self.assertEqual(geo._get_time_code("himawari", "natural_color")[0], 20250101001000)
+
+    @patch("providers.geostationary.time.sleep")
+    def test_alternate_tile_and_cache(self, sleep):
+        data = io.BytesIO()
+        Image.new("RGB", (688,688), "blue").save(data,"PNG")
+        response = Mock(content=data.getvalue())
+        with patch("requests.get", side_effect=[OSError("timeout"),response]) as get:
+            path = geo.fetch_satellite_image("himawari",target_size=540,time_code=20250101000000)
+            self.assertTrue(Path(path).exists())
+            self.assertTrue(get.call_args.args[0].startswith(geo.SLIDER))
+            with geo._download_tile(get.call_args.args[0]) as im:
+                self.assertEqual(im.size,(688,688))
+            self.assertEqual(get.call_count,2)
+
+    def test_balance_and_full_disk_fallback(self):
+        now = datetime.now(timezone.utc)
+        def code(age):
+            return int((now-timedelta(minutes=age)).strftime("%Y%m%d%H%M%S"))
+        with patch.object(geo,"_get_time_code",return_value=(code(25),"")) as index, \
+             patch.object(geo,"_jma_latest",return_value=(code(15),None)), \
+             patch.object(geo,"_jma_image",return_value="quick"), \
+             patch.object(geo,"_fetch_and_compose",side_effect=[None,"complete"]) as compose:
+            self.assertEqual(geo.fetch_satellite_image("gk2a",target_size=2200,route="asia-balanced"),"complete")
+            self.assertEqual([c.args[2] for c in compose.call_args_list],[2,1])
+            self.assertEqual(compose.call_args_list[0].args[3],compose.call_args_list[1].args[3])
+            index.return_value = (code(45),"")
+            self.assertEqual(geo.fetch_satellite_image("gk2a",route="asia-balanced"),"quick")
+        app = backend.RealEarthBackend()
+        self.assertEqual(app.select_source("asia-balanced")["provider"], "亚太均衡")
+        self.assertTrue(geo.reduced_frame("himawari_natural_color_1_20250101000000.jpg",
+                        {"route":"asia-hd","target_size":2200}))
+
     def test_source_selection_persistence_and_pin(self):
         app = backend.RealEarthBackend()
         info = app.select_source("jma:tre")

@@ -1181,6 +1181,7 @@
       const info = state.satInfo;
       sourceRows = info.catalog;
       $("src-hd").classList.toggle("selected", info.route === "asia-hd");
+      $("src-balanced").classList.toggle("selected", info.route === "asia-balanced");
       $("src-fast").classList.toggle("selected", info.route === "asia-fast");
       $("sources-current").textContent = info.route.startsWith("asia-")
         ? info.provider + " · " + info.color_label + " · 按观测时间择新"
@@ -1196,6 +1197,7 @@
     $("sources-refresh").onclick = checkSources;
     $("sources-order").onchange = $("sources-region").onchange = drawSources;
     $("src-hd").onclick = () => chooseSource("asia-hd");
+    $("src-balanced").onclick = () => chooseSource("asia-balanced");
     $("src-fast").onclick = () => chooseSource("asia-fast");
     $("sources-auto").onclick = () => chooseSource("auto");
 
