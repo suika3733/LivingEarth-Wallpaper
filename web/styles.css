@@ -849,3 +849,21 @@ button.side-btn { border: 0; background: transparent; font-family: inherit; }
 #release-install[hidden],#city-list[hidden] {display:none}
 #city-list {color-scheme:dark}
 .sidebar-bottom {overflow-y:auto}
+
+#sat-menu,#tl-sat-menu{max-height:235px;overflow-y:auto}
+#sat-trigger-label,#sat-info-color{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sat-info-color{max-width:112px}
+#layers-open{border:1px solid #245966;background:#102a36;color:#a6edff;display:flex;justify-content:space-between;align-items:center;padding:10px 8px;cursor:pointer;border-radius:8px;font-size:12px}
+#layer-count{font-size:11px;color:#79c0d1}
+.layer-panel{width:min(605px,95vw);max-height:92vh}
+#layer-context{font-size:13px;color:#83ddff}
+#layer-list{display:grid;gap:10px}
+.layer-line{background:var(--bg-card);border:1px solid var(--border-default);border-radius:9px;padding:12px;display:grid;gap:10px}
+.layer-actions{display:flex;align-items:center;gap:12px;font-size:12px}
+.layer-actions .range{flex:1;min-width:0}
+.layer-actions input[type=search]{margin-left:auto;max-width:62%;font-size:12px}
+.layer-actions button:disabled{opacity:.5}
+.layer-line select{width:100%;max-width:100%;min-width:0;color-scheme:dark;background:#112032;color:#e5efff;padding:8px;border:1px solid #395168;border-radius:6px}
+.layer-line{grid-template-columns:minmax(0,1fr)}
+#layer-demo[hidden]{display:none}
+.layer-actions output{min-width:40px;text-align:right;color:#91e6ff}

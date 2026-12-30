@@ -74,6 +74,9 @@ class Api:
     def get_satellites(self):
         return self._backend.get_satellites()
 
+    def set_layers(self, satellite, layers):
+        return self._backend.set_layers(satellite, layers)
+
     def source_status(self):
         return self._backend.source_status()
 

@@ -73,7 +73,7 @@ def check_and_update_satellite() -> bool:
     logger.info(f"Satellite update: {sat} ({color}, {size}px)")
     path = fetch_satellite_image(
         satellite=sat, color=color, target_size=size, route=config.get("satellite_route", "auto"),
-        allow_backup=config.get("gk2a_backup", True),
+        layers=config.get("satellite_layers"), allow_backup=config.get("gk2a_backup", True),
         quicklook=config.get("jma_quicklook", False),
         jma_product=config.get("jma_product", "trm"))
     if not path:
@@ -83,7 +83,7 @@ def check_and_update_satellite() -> bool:
     # 时间流逝归档（旁路动作）
     sat, name, provider = satellite_frame_info(path, sat)
     try:
-        if provider != "JMA":
+        if provider != "JMA" and not config.get("satellite_layers"):
             archive_frame(sat, path)
     except Exception:
         pass

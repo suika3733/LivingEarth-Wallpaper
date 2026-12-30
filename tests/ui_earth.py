@@ -23,6 +23,9 @@ def run():
                        dict(ok=True, available=False, current=backend.APP_VERSION, notes="test"),
                        dict(ok=True, available=True, tag="v9.0.1", size=None, notes="GitHub")])
         for name, fn in {
+            "set_source": app.set_source, "set_satellite": app.set_satellite,
+            "get_satellites": app.get_satellites, "set_layers": app.set_layers,
+            "fetch_satellite": lambda: dict(ok=False, msg="offline fixture"),
             "init": app.get_initial_state, "save_settings": app.save_settings,
             "check_release": lambda: next(checks),
             "track_station": lambda: dict(ok=True, current=points[90], points=points,
@@ -33,6 +36,23 @@ def run():
         page.add_init_script("window.pywebview={api:new Proxy({}, {get: (_,k)=>window['test_'+k]})}")
         page.goto(Path("web/index.html").resolve().as_uri())
         page.wait_for_function("document.getElementById('app-version').textContent.startsWith('v')")
+        page.click('.nav-item[data-source="satellite"]')
+        page.click("#layers-open")
+        page.click("#layer-demo")
+        assert page.locator("#layer-list select").count() == 3
+        page.click("#layer-apply")
+        page.wait_for_selector("#layers-modal", state="hidden")
+        assert app.satellite_layers[-1] == ["cloud_mask_cira_clavr-x", 50]
+        page.click("#sat-trigger")
+        page.click('#sat-menu [data-id="jpss"]')
+        page.wait_for_function("document.getElementById('sat-trigger-label').textContent.includes('JPSS')")
+        page.click("#layers-open")
+        page.click("#layer-add")
+        page.locator("#layer-list input[type=search]").last.fill("band_m01")
+        page.locator("#layer-list select").last.select_option("band_m01")
+        page.click("#layer-apply")
+        page.wait_for_selector("#layers-modal", state="hidden")
+        assert app.satellite_layers[-1] == ["band_m01", 50]
         page.click("#btn-settings")
         page.click('[data-scene="300,0,136"]')
         page.check("#stars")

@@ -5,6 +5,8 @@
 """
 
 import datetime
+import hashlib
+from .products import CATALOG
 from email.utils import parsedate_to_datetime
 from io import BytesIO
 import json
@@ -29,16 +31,23 @@ GEOSTATIONARY_SATELLITES = {
     "goes-19":      {"name": "GOES-19 (美洲)",      "size": 678, "region": "americas"},
     "goes-18":      {"name": "GOES-18 (美洲西)",     "size": 678, "region": "americas"},
     "himawari":     {"name": "Himawari-9 (亚太)",   "size": 688, "region": "asia_pacific"},
-    "gk2a":         {"name": "GK2A (韩国)",          "size": 688, "region": "asia_pacific"},
-    "meteosat-0deg": {"name": "Meteosat 0° (欧/非)", "size": 464, "region": "europe_africa"},
+    "gk2a":         {"name": "GEO-KOMPSAT-2A (GK2A)",          "size": 688, "region": "asia_pacific"},
+    "meteosat-0deg": {"name": "Meteosat-10 (0°)", "size": 464, "region": "europe_africa"},
     "meteosat-9":   {"name": "Meteosat-9 (印度洋)",  "size": 464, "region": "indian_ocean"},
 }
 
+GEOSTATIONARY_SATELLITES["meteosat-12"] = dict(name="Meteosat-12 (0°)", size=696, region="europe_africa")
 for _sat, _data in GEOSTATIONARY_SATELLITES.items():
     _data["agency"] = {"himawari": "JMA", "gk2a": "KMA"}.get(
         _sat, "NOAA" if _sat.startswith("goes") else "EUMETSAT")
     _data["region"] = {"americas": "美洲", "asia_pacific": "亚太",
                        "europe_africa": "欧洲 / 非洲", "indian_ocean": "印度洋"}[_data["region"]]
+
+# JPSS is sector-based. Keep each projection in its own archive and cache.
+for _key, _region, _size in [("jpss", "北半球", 1000), ("jpss-south", "南半球", 1000),
+                             ("jpss-conus", "美国本土", 500), ("jpss-alaska", "阿拉斯加", 750)]:
+    GEOSTATIONARY_SATELLITES[_key] = dict(name=f"JPSS · {_region}", size=_size,
+                                          region="JPSS", agency="NOAA N20 / N21")
 
 SATELLITE_SIZES = {k: v["size"] for k, v in GEOSTATIONARY_SATELLITES.items()}
 
@@ -55,13 +64,32 @@ RAMMB_BASE = "https://rammb-slider.cira.colostate.edu"
 SATELLITE_CACHE_DIR = IMAGE_CACHE_DIR / "satellite"
 
 
-def _get_time_code(satellite: str, color: str) -> tuple[int, str]:
-    """获取最新可用时间戳"""
-    url = f"{RAMMB_BASE}/data/json/{satellite}/full_disk/{color}/latest_times.json"
+def product_id(sat, color):
+    if sat.startswith("jpss"):
+        if color == "geocolor":
+            return "cira_geocolor"
+        if color == "natural_color" and color not in CATALOG[sat][1]:
+            return "eumetsat_natural_color"
+    return color
+
+
+def product_path(sat, product, separator="/"):
+    sector, products = CATALOG[sat]
+    key = product_id(sat, product)
+    if key not in products:
+        raise ValueError("此区域不支持该产品")
+    return f"{sat.split('-')[0] if sat.startswith('jpss') else sat}{separator}{sector}/{key}"
+
+
+def _times(sat, product):
+    url = f"{RAMMB_BASE}/data/json/{product_path(sat, product)}/latest_times.json"
     req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
     with urllib.request.urlopen(req, timeout=15) as f:
-        data = json.load(f)
-    latest = max(int(t) for t in data["timestamps_int"])
+        return {int(t) for t in json.load(f)["timestamps_int"]}
+
+
+def _get_time_code(satellite: str, color: str) -> tuple[int, str]:
+    latest = max(_times(satellite, color))
     date = datetime.datetime.strptime(str(latest), "%Y%m%d%H%M%S").strftime("%Y/%m/%d")
     return latest, date
 
@@ -90,7 +118,7 @@ def _calc_scale(satellite: str, target_size: int) -> int:
 def _build_url(satellite: str, scale: int, color: str, time_code: int) -> str:
     """构建指定时刻的瓦片基础 URL"""
     date = datetime.datetime.strptime(str(time_code), "%Y%m%d%H%M%S").strftime("%Y/%m/%d")
-    return f"{RAMMB_BASE}/data/imagery/{date}/{satellite}---full_disk/{color}/{time_code}/0{scale}"
+    return f"{RAMMB_BASE}/data/imagery/{date}/{product_path(satellite, color, '---')}/{time_code}/0{scale}"
 
 
 def _download_tile(url: str) -> Image.Image:
@@ -103,12 +131,15 @@ def _download_tile(url: str) -> Image.Image:
 
 
 def _fetch_and_compose(satellite: str, color: str, scale: int,
-                       time_code: int, force: bool = False) -> str | None:
+                       time_code: int, force: bool = False, layers=None) -> str | None:
     """下载指定时刻的瓦片并拼接为整盘影像，返回缓存路径。
 
     cache 路径 = SATELLITE_CACHE_DIR/complete/{satellite}_{color}_{scale}_{time_code}.jpg
     """
-    base_url = _build_url(satellite, scale, color, time_code)
+    stack = layers or [(color, 100)]
+    urls = [(_build_url(satellite, scale, key, time_code), opacity) for key, opacity in stack]
+    if layers:
+        color = "layers-" + hashlib.sha256(repr(stack).encode()).hexdigest()[:16]
 
     SATELLITE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_key = f"{satellite}_{color}_{scale}_{time_code}"
@@ -134,13 +165,23 @@ def _fetch_and_compose(satellite: str, color: str, scale: int,
     canvas = Image.new("RGB", (full_w, full_h))
 
     def _fetch(row, col):
-        url = f"{base_url}/{row:03d}_{col:03d}.png"
+        result = Image.new("RGB", (tilesize, tilesize))
+        for base_url, opacity in urls:
+            url = f"{base_url}/{row:03d}_{col:03d}.png"
+            with _read(url) as rgba:
+                mask = rgba.getchannel("A")
+                if opacity != 100:
+                    mask = mask.point(lambda x: round(x * opacity / 100))
+                result.paste(rgba, (0, 0), mask)
+        return result
+
+    def _read(url):
         for attempt in range(4):
             try:
                 with _download_tile(url) as tile:
                     if tile.size != (tilesize, tilesize):
                         raise ValueError(f"瓦片尺寸异常 {tile.size}")
-                    return tile.convert("RGB")
+                    return tile.convert("RGBA")
             except Exception:
                 if attempt == 3:
                     raise
@@ -159,10 +200,37 @@ def _fetch_and_compose(satellite: str, color: str, scale: int,
                     other.cancel()
                 logger.warning("缺少瓦片 %s,%s，放弃本帧: %s", row, col, exc)
                 return None
+    if (layers or satellite.startswith("jpss")) and not canvas.getbbox():
+        return None
     with staged_file(cache_path) as tmp:
         canvas.save(tmp, "JPEG", quality=94)
     logger.info(f"Saved: {cache_path} ({full_w}x{full_h})")
     return str(cache_path)
+
+
+def layer_stack(sat, layers):
+    if not isinstance(layers, list) or not 1 <= len(layers) <= 3:
+        raise ValueError("请选择底图和最多两个叠加图层")
+    active = []
+    for i, layer in enumerate(layers):
+        key, opacity = layer
+        if key not in CATALOG[sat][1] or type(opacity) is not int or not 0 <= opacity <= 100:
+            raise ValueError("无效产品或透明度")
+        if not i and opacity != 100:
+            raise ValueError("底图必须完全显示")
+        if opacity:
+            active.append((key, opacity))
+    return active
+
+
+def _composite(sat, layers, scale, force):
+    active = layer_stack(sat, layers)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        slots = set.intersection(*pool.map(lambda pair: _times(sat, pair[0]), active))
+    if not slots:
+        raise ValueError("所选图层没有共同观测时刻，请更换图层")
+    scale = min(scale, *(CATALOG[sat][1][k][2] for k, _ in active))
+    return _fetch_and_compose(sat, active[0][0], scale, max(slots), force=force, layers=active)
 
 
 def fetch_satellite_image(
@@ -175,6 +243,7 @@ def fetch_satellite_image(
     quicklook: bool = False,
     jma_product: str = "trm",
     route: str = "auto",
+    layers=None,
 ) -> str | None:
     """获取地球静止卫星合成图像
 
@@ -201,6 +270,8 @@ def fetch_satellite_image(
         scale = _calc_scale(satellite, target_size)
         if time_code is not None:
             return _fetch_and_compose(satellite, color, scale, time_code, force=force)
+        if layers:
+            return _composite(satellite, layers, scale, force)
         asia = satellite in ("himawari", "gk2a")
         smart = route in ("asia-hd", "asia-fast") and asia
         if smart:
@@ -261,6 +332,8 @@ def fetch_satellite_image(
                 logger.warning("%s 影像下载失败: %s", sat, exc)
         return None
     except Exception as e:
+        if layers and isinstance(e, ValueError):
+            raise
         logger.error(f"fetch_satellite_image error: {e}")
         return None
 

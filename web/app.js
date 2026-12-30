@@ -102,6 +102,10 @@
       $("sat-info-agency").textContent = info.agency;
       $("sat-info-region").textContent = info.region;
       $("sat-info-color").textContent = info.color_label;
+      $("sat-info-color").title = info.color_label;
+      $("sat-cadence").textContent = info.cadence;
+      $("layer-count").textContent = info.layers?.length ? info.layers.length + " 层 ›" : "Overlay ＋";
+      syncSeg("sat-color-seg", info.layers?.length ? "" : info.color);
       $("sat-pixels").textContent = info.pixels + " × " + info.pixels;
     }
   }
@@ -164,7 +168,7 @@
     state.tlSats = st.satellites || [];
     renderTimelapse(st.timelapse);
     // 同步分段控件高亮
-    syncSeg("sat-color-seg", st.sat_info && st.sat_info.color);
+
     syncSeg("sat-size-seg", String(st.sat_info && st.sat_info.size));
     state.screen = st.screen_size;
     if (st.settings) renderSettings(st.settings);
@@ -905,7 +909,7 @@
       cell(item.observed || "—");
       const age = Math.max(0, Math.floor((Date.now()/1000 - item.epoch)/60));
       const delay = cell(item.error || (item.epoch ? age + " 分钟" : "待检测"));
-      delay.className = item.error ? "failed" : !item.epoch ? "" : age >= 60 ? "late" : "fresh";
+      delay.className = item.error ? "failed" : !item.epoch ? "" : age >= (item.region === "JPSS" ? 180 : 60) ? "late" : "fresh";
       cell(item.ms == null ? "—" : item.ms + " ms");
       const button = document.createElement("button");
       const active = state.satInfo.route === item.id;
@@ -960,6 +964,104 @@
     } finally {
       choosing = false;
     }
+  }
+
+  let editing, stack;
+  function drawStack() {
+    const holder = $("layer-list");
+    holder.replaceChildren();
+    const aliases = {geocolor:"地球色", cira_geocolor:"地球色", natural_color:"自然色",
+      eumetsat_natural_color:"自然色", blowing_snow_rgb:"吹雪", "cloud_mask_cira_clavr-x":"云掩膜",
+      day_night_band:"昼夜波段", near_constant_contrast:"近恒定对比度"};
+    const entries = Object.entries(editing.products);
+    stack.forEach((row,i) => {
+      const panel = document.createElement("div");
+      panel.className = "layer-line";
+      panel.innerHTML = '<div class="layer-actions"><strong></strong><input type="search" class="text-input" placeholder="搜索名称、波段或产品代码"></div><select></select>';
+      const title = i ? "叠加层 " + i : "底图";
+      panel.querySelector("strong").textContent = title;
+      const select = panel.querySelector("select"), search = panel.querySelector("input");
+      select.setAttribute("aria-label",title);
+      search.setAttribute("aria-label","搜索"+title);
+      function fill() {
+        const q = search.value.trim().toLowerCase();
+        select.replaceChildren();
+        let group;
+        for (const [key,[name,category]] of entries) {
+          const label = aliases[key] ? aliases[key]+" · "+name : name;
+          if (q && !(label+" "+key+" "+category).toLowerCase().includes(q)) continue;
+          if (!group || group.label !== category) {
+            group = document.createElement("optgroup");
+            group.label = category;
+            select.append(group);
+          }
+          group.append(new Option(label, key));
+        }
+        select.value = row[0];
+        if (select.selectedIndex < 0) {
+          select.prepend(new Option(select.options.length ? "选择匹配产品" : "未找到匹配项",""));
+          select.value = "";
+        }
+      }
+      search.oninput = fill;
+      select.onchange = () => { if (select.value) row[0] = select.value; };
+      fill();
+      if (i) {
+        const controls = document.createElement("div");
+        controls.className = "layer-actions";
+        controls.innerHTML = '<span>不透明度</span><input type="range" min="0" max="100" class="range" aria-label="不透明度"><output></output><button class="btn btn-toggle">移除</button>';
+        const range = controls.querySelector("input");
+        range.value = row[1];
+        range.oninput = () => {
+          row[1] = Number(range.value);
+          controls.querySelector("output").textContent = row[1]+"%";
+        };
+        range.oninput();
+        controls.querySelector("button").onclick = () => { stack.splice(i,1); drawStack(); };
+        panel.append(controls);
+      }
+      holder.append(panel);
+    });
+    $("layer-add").disabled = stack.length >= 3;
+  }
+
+  function bindLayers() {
+    $("layers-open").onclick = () => {
+      editing = state.satInfo;
+      stack = editing.layers.length ? editing.layers.map(r=>r.slice()) : [[editing.base_product,100]];
+      $("layer-context").textContent = editing.name+" · CIRA · "+Object.keys(editing.products).length+" 个产品";
+      $("layer-demo").hidden = !["geocolor","blowing_snow_rgb","cloud_mask_cira_clavr-x"].every(k=>editing.products[k]);
+      drawStack();
+      openModal("layers-modal");
+    };
+    $("layer-add").onclick = () => {
+      if (stack.length >= 3) return;
+      const keys = Object.keys(editing.products);
+      const key = ["blowing_snow_rgb","cloud_mask_cira_clavr-x",...keys].find(k=>keys.includes(k) && !stack.some(r=>r[0]===k));
+      stack.push([key,50]);
+      drawStack();
+    };
+    $("layer-demo").onclick = () => {
+      stack = [["geocolor",100],["blowing_snow_rgb",50],["cloud_mask_cira_clavr-x",50]];
+      drawStack();
+    };
+    async function apply(layers) {
+      if (layers.length && Array.from(document.querySelectorAll("#layer-list select")).some(s=>!s.value)) {
+        setStatus("请先选择匹配的图层产品",false);
+        $("layer-context").textContent = "请先选择匹配的产品，或清空搜索框";
+        return;
+      }
+      let info;
+      try { info = await api().set_layers(editing.id,layers); }
+      catch { $("layer-context").textContent = "无法应用，请重新选择卫星和产品"; return; }
+      renderSatellites(await api().get_satellites(),info);
+      closeModal("layers-modal");
+      setPreview("sat",null);
+      setOverlay("sat",null);
+      await $("sat-fetch").onclick();
+    }
+    $("layer-clear").onclick = () => apply([]);
+    $("layer-apply").onclick = () => apply(stack);
   }
 
   async function onSatSelect(id) {
@@ -1074,6 +1176,7 @@
       }
     };
 
+    bindLayers();
     $("sources-open").onclick = () => {
       const info = state.satInfo;
       sourceRows = info.catalog;
@@ -1084,7 +1187,8 @@
         : info.route === "auto"
         ? "自动择新 · " + info.name + " · 按设置比较兼容来源"
         : "已锁定 · " + info.provider + " · " + info.name + " · " + info.color_label;
-      $("sources-auto").disabled = info.route === "auto";
+      if (info.layers?.length) $("sources-current").textContent = "自定义图层 · 锁定其他来源将退出图层模式";
+      $("sources-auto").disabled = info.route === "auto" && !info.layers?.length;
       openModal("sources-modal");
       drawSources();
       checkSources();

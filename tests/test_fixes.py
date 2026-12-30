@@ -240,6 +240,48 @@ class Fixes(unittest.TestCase):
         with self.assertRaises(ValueError):
             app.select_source("other")
 
+    def test_slider_products(self):
+        self.assertEqual(set(geo.CATALOG), set(geo.SATELLITE_SIZES))
+        for sat in geo.CATALOG:
+            for color in geo.COLOR_MODES:
+                self.assertIn(geo.product_id(sat, color), geo.CATALOG[sat][1])
+        for m in range(1,17):
+            self.assertIn(f"band_m{m:02}", geo.CATALOG["jpss"][1])
+        self.assertIn("jpss---southern_hemisphere/cira_geocolor/",
+                      geo._build_url("jpss-south", 0, "geocolor", 20261230000000))
+        self.assertEqual(geo.SATELLITE_SIZES["meteosat-12"], 696)
+
+    def test_overlay_common_time_and_alpha(self):
+        layers = [["geocolor",100],["blowing_snow_rgb",50],["cloud_mask_cira_clavr-x",0]]
+        def slots(sat, product):
+            return {20261230000000,20261230001000} if product == "geocolor" else {20261230000000}
+        def tile(url):
+            color = (255,0,0,255) if "/geocolor/" in url else (0,0,255,128)
+            return Image.new("RGBA",(688,688),color)
+        with patch.object(geo,"_times",side_effect=slots) as idx, patch.object(geo,"_download_tile",side_effect=tile):
+            path = geo.fetch_satellite_image("himawari",target_size=540,layers=layers)
+            self.assertTrue(path.endswith("_20261230000000.jpg"))
+            self.assertEqual(idx.call_count,2)
+            with Image.open(path) as img:
+                r,g,b = img.getpixel((20,20))
+                self.assertTrue(185 < r < 200 and 55 < b < 73)
+            idx.side_effect = [{20261230000000},{20261230001000}]
+            with self.assertRaisesRegex(ValueError,"共同"):
+                geo.fetch_satellite_image("himawari",layers=layers)
+
+    def test_layer_persistence(self):
+        app = backend.RealEarthBackend()
+        app.set_satellite("jpss")
+        layers = [["cira_geocolor",100],["band_m01",45]]
+        app.set_layers("jpss",layers)
+        self.assertEqual(backend.RealEarthBackend()._options("sat")["layers"],layers)
+        with self.assertRaises(ValueError):
+            app.set_layers("jpss", [["bad",100]])
+        with self.assertRaises(ValueError):
+            app.set_layers("jpss", [["band_m01",100],["band_m02",101]])
+        app.set_satellite("meteosat-12")
+        self.assertNotIn("layers",app._options("sat"))
+
     def test_source_inspection(self):
         def lookup(sat, color):
             if sat == "gk2a":
@@ -250,9 +292,9 @@ class Fixes(unittest.TestCase):
              patch.object(geo, "_jma_latest", return_value=(20250101102000, None)), \
              patch.object(geo, "_download_tile") as tile:
             rows = geo.inspect_sources(1080)
-            self.assertEqual(len(rows), 17)
+            self.assertEqual(len(rows), 27)
             self.assertEqual(rows[0]["provider"], "JMA")
-            self.assertEqual(sum(bool(r["epoch"]) for r in rows), 15)
+            self.assertEqual(sum(bool(r["epoch"]) for r in rows), 25)
             self.assertIsNone(rows[-1]["epoch"])
             tile.assert_not_called()
 

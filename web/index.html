@@ -43,7 +43,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13c0 5 3 8 7 8s7-3 7-8-3-8-7-8-7 3-7 8z"/><path d="M12 13l4-2"/><circle cx="12" cy="13" r="1.5"/></svg>
             </span>
             <span class="nav-label">卫星影像</span>
-            <span class="nav-badge">6 颗</span>
+            <span class="nav-badge">8 组</span>
           </div>
           <div class="nav-item" data-source="sdo" style="--nav-accent:#FF8C00;--nav-glow:rgba(255,140,0,.25);--nav-accent-bg:rgba(255,140,0,.15)">
             <span class="nav-icon">
@@ -158,7 +158,7 @@
                 </div>
                 <div class="ph-text">
                   <div class="ph-title">卫星影像</div>
-                  <div class="ph-sub">地球静止卫星实时图</div>
+                  <div class="ph-sub">静止卫星与极轨卫星</div>
                 </div>
               </div>
 
@@ -191,12 +191,13 @@
                 </div>
               </div>
 
+              <button type="button" id="layers-open">产品与叠加图层<span id="layer-count">Overlay ＋</span></button>
               <div class="info-card" id="sat-info-card">
                 <div class="info-row"><span>卫星</span><span id="sat-info-name">—</span></div>
                 <div class="info-row"><span>机构</span><span id="sat-info-agency">—</span></div>
                 <div class="info-row"><span>覆盖区域</span><span id="sat-info-region">—</span></div>
                 <div class="info-row"><span>尺寸</span><span id="sat-pixels"></span></div>
-                <div class="info-row"><span>更新频率</span><span>约每 10 分钟</span></div>
+                <div class="info-row"><span>更新频率</span><span id="sat-cadence">随产品变化</span></div>
                 <div class="info-row"><span>颜色模式</span><span id="sat-info-color">自然色</span></div>
               </div>
             </div>
@@ -321,7 +322,6 @@
               </div>
 
               <div class="control-group">
-                <button id="sources-open" type="button">数据源管理中心 <span id="sources-mode">自动择新</span> ›</button>
                 <div class="cg-label">选择卫星</div>
                 <div class="dropdown" id="tl-sat-dropdown">
                   <div class="dropdown-trigger" id="tl-sat-trigger">
@@ -450,6 +450,25 @@
   </div>
 
   <!-- ===================== 设置模态框 ===================== -->
+  <div class="modal-overlay" id="layers-modal">
+    <div class="modal layer-panel" role="dialog" aria-modal="true" aria-labelledby="layers-title">
+      <div class="modal-header"><div class="modal-title" id="layers-title">产品与叠加图层</div><button class="modal-close" data-close>✕</button></div>
+      <div class="modal-body">
+        <div id="layer-context"></div>
+        <div id="layer-list"></div>
+        <div class="layer-actions">
+          <button class="btn btn-toggle" id="layer-add">＋ 添加图层</button>
+          <button class="btn btn-toggle" id="layer-demo">地球色 + 吹雪 + 云掩膜</button>
+        </div>
+        <div class="form-hint" id="layer-tip">底图上依次叠加第 1、2 层。仅查询当前卫星的 CIRA 产品，取共同的最新时刻。透明度为零时跳过该层。合成图不写入原始归档。</div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-toggle" id="layer-clear">恢复普通模式</button>
+        <button class="btn btn-primary" id="layer-apply">应用并获取</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="sources-modal">
     <section class="modal sources-box" role="dialog" aria-modal="true" aria-labelledby="sources-title">
       <div class="modal-header">
@@ -458,7 +477,7 @@
       </div>
       <div class="src-tools">
         <select id="sources-region" aria-label="覆盖区域">
-          <option value="">全部区域</option><option>亚太</option><option>美洲</option>
+          <option value="">全部区域</option><option>JPSS</option><option>亚太</option><option>美洲</option>
           <option>欧洲 / 非洲</option><option>印度洋</option>
         </select>
         <select id="sources-order" aria-label="排序">
@@ -476,7 +495,7 @@
         <tbody id="sources-rows"></tbody></table>
       </div>
       <div class="src-bottom"><div><strong id="sources-current"></strong>
-        <p>每分钟查一次时间列表，橙色表示延迟 ≥ 60 分钟。整图在选择后下载。</p>
+        <p>每分钟查一次时间列表，橙色表示延迟 ≥ 60 分钟（JPSS 为 180 分钟）。整图在选择后下载。</p>
         <p>锁定后不切换来源。更换卫星或配色恢复自动。点击「设为壁纸」同步到桌面。</p>
       </div><button id="sources-auto" class="btn btn-primary">恢复自动择新</button></div>
     </section>
@@ -669,7 +688,7 @@
         </div>
         <div class="help-section" style="--hc:#33C9E8">
           <div class="help-title">🛰 卫星影像 — 多卫星实时影像</div>
-          <div class="help-text">• 支持 6 颗地球静止卫星（Himawari-9 / GOES / GK2A / Meteosat）<br>• 颜色模式：自然色 / 地球色<br>• 分辨率：标准 / 高清 / 超清<br>• GOES-18 / 19 地球色自动比较 NOAA STAR 和 CIRA<br>• 设置中可开启 JMA 快报和 GK2A 备用源</div>
+          <div class="help-text">• 支持 7 颗静止卫星和 JPSS 极轨影像，可叠加两个产品<br>• 颜色模式：自然色 / 地球色<br>• 分辨率：标准 / 高清 / 超清<br>• GOES-18 / 19 地球色自动比较 NOAA STAR 和 CIRA<br>• 设置中可开启 JMA 快报和 GK2A 备用源</div>
         </div>
         <div class="help-section" style="--hc:#FFAA33">
           <div class="help-title">☀ 太阳观测 — NASA SDO</div>

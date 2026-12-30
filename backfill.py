@@ -11,7 +11,7 @@ import time
 import urllib.request
 
 from config import load_config
-from providers.geostationary import fetch_satellite_image
+from providers.geostationary import fetch_satellite_image, product_path
 from archive import archive_frame, utc_to_local, TIMELAPSE_DIR
 from tasks import TaskManager
 
@@ -23,7 +23,7 @@ SLEEP_BETWEEN = 0.2
 
 def _load_remote_times(satellite: str, color: str) -> list:
     """拉取 RAMMB 40 天窗口全量时间戳（降序）"""
-    url = f"{RAMMB_BASE}/data/json/{satellite}/full_disk/{color}/latest_times_5760.json"
+    url = f"{RAMMB_BASE}/data/json/{product_path(satellite, color)}/latest_times_5760.json"
     with urllib.request.urlopen(url, timeout=30) as f:
         data = json.load(f)
     return [int(t) for t in data.get("timestamps_int", [])]

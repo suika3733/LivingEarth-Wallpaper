@@ -33,10 +33,10 @@
 - 基于关键词匹配自动分类，切换类别即可浏览对应图片
 
 ### 🛰 卫星影像模式
-- 支持 **6 颗地球静止卫星**：
+- 支持 **7 颗地球静止卫星和 JPSS 极轨卫星影像**：
   - GOES-19 (美洲)、GOES-18 (美洲西)
   - Himawari-9 (亚太)、GK2A (韩国)
-  - Meteosat-0deg (欧洲/非洲)、Meteosat-9 (印度洋)
+  - Meteosat-10 / 12 (欧洲/非洲)、Meteosat-9 (印度洋)
 - 颜色模式：自然色 / 地球色 (含夜景)
 - 分辨率可选：标准 / 高清 / 超清（瓦片拼接）
 - 高清影像来自 [CIRA RAMMB-Slider](https://slider.cira.colostate.edu/)。选择 GK2A 时可并行比较向日葵影像。
@@ -50,6 +50,12 @@
 - 城市坐标可以手填，点击查询会向 [Open-Meteo / GeoNames](https://open-meteo.com/en/docs/geocoding-api) 发送城市名。
 - 天宫追踪使用 [CelesTrak](https://celestrak.org/) 天和核心舱轨道参数（48274）与 SGP4 推算星下点，底图来自 [Natural Earth](https://www.naturalearthdata.com/) 1:110m Land。地图显示前后各 45 分钟的轨迹。
 - 检查更新通过 GitHub Releases 查询正式版，确认后校验更新包并重启，旧版备份为 .exe.bak。
+
+### CIRA 波段与图层
+
+卫星影像 → 选择卫星 → 产品与叠加图层（Overlay）。选择底图，点击「添加图层」可叠加两种产品，分别调节不透明度。可按产品代码、名称或波段搜索。选择向日葵后可一键套用地球色 + 吹雪 + 云掩膜。点击「应用并获取」预览，再点「设为壁纸」绑定自动刷新。
+
+产品目录依据 [CIRA SLIDER](https://slider.cira.colostate.edu/) 2026-12-30 配置，按卫星和区域筛选。JPSS（NOAA-20 / NOAA-21）可选北半球、南半球、美国本土或阿拉斯加，按过境更新，部分区域可能无覆盖。图层使用各产品最近时间列表中的最新共同观测，未找到时请更换产品。自定义组合不会写入原始卫星归档。
 
 ### 数据源管理中心
 

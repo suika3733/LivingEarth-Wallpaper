@@ -242,7 +242,7 @@ def _desktop_canvas(img, screen, style, pos_x, pos_y, scale, relative=False):
 
 # Nominal sub-satellite longitudes, in degrees east, for full-disk products.
 ORIGINS = {"himawari": 140.7, "gk2a": 128.2, "goes-18": -137.0, "goes-19": -75.2,
-           "meteosat-0deg": 0, "meteosat-9": 45.5}
+           "meteosat-0deg": 0, "meteosat-12": 0, "meteosat-9": 45.5}
 
 
 def project(sat, lat, lon):

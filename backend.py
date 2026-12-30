@@ -25,7 +25,7 @@ from nasa_api import fetch_apod_range, download_image, ApodImage
 from categorizer import categorize_image, get_category_name, get_all_category_keys
 from wallpaper import apply_wallpaper, layout_settings, _get_screen_size
 from scheduler import RefreshLoop, check_and_update
-from providers.geostationary import source_catalog, inspect_sources
+from providers.geostationary import source_catalog, inspect_sources, layer_stack, CATALOG, product_id
 from providers.geostationary import observation_label, observation_time, _calc_scale, satellite_frame_info, JMA_PRODUCTS
 from startup import set_startup
 from providers import GEOSTATIONARY_SATELLITES, SDO_BANDS, fetch_satellite_image, fetch_sdo_image
@@ -81,6 +81,12 @@ class RealEarthBackend:
         self.satellite_route = self.config.get("satellite_route", "auto")
         if self.satellite_route not in (*source_catalog(self.satellite_size), "asia-fast", "asia-hd"):
             self.satellite_route = "auto"
+        self.satellite_layers = self.config.get("satellite_layers") or []
+        if self.satellite_layers:
+            try:
+                layer_stack(self.satellite_id, self.satellite_layers)
+            except (TypeError, KeyError, ValueError):
+                self.satellite_layers = []
         self._probe_lock = threading.Lock()
 
         # SDO
@@ -302,8 +308,19 @@ class RealEarthBackend:
             })
         return sats
 
+    def set_layers(self, satellite, layers):
+        with self._lock:
+            if satellite != self.satellite_id:
+                raise ValueError("请重新选择卫星")
+            if layers:
+                layer_stack(satellite, layers)
+            self._select("sat", satellite_layers=layers or [], satellite_route="auto")
+            return self.get_sat_info()
+
     def _select(self, source, **changes):
         with self._lock:
+            if source == "sat" and "satellite_route" in changes:
+                changes.setdefault("satellite_layers", [])
             self._save(**changes)
             for key, value in changes.items():
                 setattr(self, key, value)
@@ -341,11 +358,12 @@ class RealEarthBackend:
 
     def set_satellite(self, sat_id):
         if sat_id in GEOSTATIONARY_SATELLITES and sat_id != self.satellite_id:
-            self._select("sat", satellite_id=sat_id, satellite_route="auto")
+            self._select("sat", satellite_id=sat_id, satellite_route="auto",
+                         satellite_color="geocolor" if sat_id.startswith("jpss") else self.satellite_color)
         return self.get_sat_info()
 
     def set_sat_color(self, color):
-        if color in ("natural_color", "geocolor") and color != self.satellite_color:
+        if color in ("natural_color", "geocolor") and (color != self.satellite_color or self.satellite_layers):
             self._select("sat", satellite_color=color, satellite_route="auto")
         return self.get_sat_info()
 
@@ -357,19 +375,28 @@ class RealEarthBackend:
     def get_sat_info(self):
         info = GEOSTATIONARY_SATELLITES.get(self.satellite_id, {})
         row = source_catalog(self.satellite_size).get(self.satellite_route)
+        products = CATALOG[self.satellite_id][1]
+        scale = _calc_scale(self.satellite_id, self.satellite_size)
+        layers = self.satellite_layers
+        if layers:
+            scale = min(scale, *(products[k][2] for k, v in layers if v))
         return {
+            "products": products, "layers": layers,
+            "base_product": product_id(self.satellite_id, self.satellite_color),
+            "cadence": "按轨道过境" if self.satellite_id.startswith("jpss") else (
+                "随产品变化" if layers else "约 15 分钟" if self.satellite_id in ("meteosat-9","meteosat-0deg") else "约 10 分钟"),
             "id": self.satellite_id,
             "route": self.satellite_route,
             "catalog": list(source_catalog(self.satellite_size).values()),
-            "provider": row["provider"] if row else {
+            "provider": "自定义图层" if layers else row["provider"] if row else {
                 "asia-hd": "亚太高清", "asia-fast": "亚太实时"}.get(self.satellite_route, "自动择新"),
             "name": info.get("name", self.satellite_id),
             "agency": info.get("agency", ""),
             "region": info.get("region", "-"),
             "color": self.satellite_color,
             "size": self.satellite_size,
-            "pixels": row["pixels"] if row else info["size"] * 2**_calc_scale(self.satellite_id, self.satellite_size),
-            "color_label": row["label"] if row else "自然色" if self.satellite_color == "natural_color" else "地球色",
+            "pixels": row["pixels"] if row else info["size"] * 2**scale,
+            "color_label": products[layers[0][0]][0] if layers else row["label"] if row else "自然色" if self.satellite_color == "natural_color" else "地球色",
         }
 
     def fetch_satellite(self):
@@ -412,6 +439,7 @@ class RealEarthBackend:
         if source == "sat":
             return dict(satellite=self.satellite_id, color=self.satellite_color,
                         target_size=self.satellite_size,
+                        **({"layers": self.satellite_layers} if self.satellite_layers else {}),
                         **({"route": self.satellite_route} if self.satellite_route != "auto" else {}))
         return dict(band=self.sdo_band, target_size=self.config.get("sdo_size", 2048))
 
@@ -428,7 +456,10 @@ class RealEarthBackend:
             now = datetime.now().astimezone()
             delay = max(0, int((now - observed).total_seconds() / 60))
             meta = f"{provider} · {stamp} · 检查 {now:%H:%M} · {delay} 分钟前观测"
-            if provider != "JMA":
+            if options.get("layers"):
+                labels = CATALOG[sat][1]
+                name += " · " + labels[options["layers"][0][0]][0]
+            elif provider != "JMA":
                 archive_frame(sat, path)
             key = f"sat_{sat}"
         else:
@@ -468,6 +499,10 @@ class RealEarthBackend:
                     self.sdo_image_path = frame["path"]
             return dict(ok=True, unchanged=bool(same), image=preview, title=frame["title"], meta=frame["meta"],
                         status=("暂无新观测 · " if same else "已更新 · ") + frame["title"])
+        except ValueError as exc:
+            if options.get("layers"):
+                return {"ok": False, "msg": str(exc)}
+            return {"ok": False, "msg": "数据格式异常，已保留原图"}
         except Exception:
             logger.exception("获取失败 %s", source)
             return {"ok": False, "msg": "获取失败，已保留原图"}
