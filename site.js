@@ -114,3 +114,31 @@ async function syncRelease() {
   } catch { /* The download links always target the latest Windows build. */ }
 }
 syncRelease();
+
+async function syncDownloads() {
+  const base = "https://api.github.com/repos/suika3733/LivingEarth-Wallpaper/releases";
+  let total = 0, found = false;
+  try {
+    for (let page = 1; ; page++) {
+      const response = await fetch(base + "?per_page=100&page=" + page, {referrerPolicy:"no-referrer"});
+      if (!response.ok) return;
+      const releases = await response.json();
+      if (!Array.isArray(releases)) return;
+      for (const release of releases) {
+        if (release.draft || release.prerelease) continue;
+        for (const asset of release.assets) {
+          if (asset.name !== "LivingEarth-Wallpaper.exe" || asset.state !== "uploaded") continue;
+          if (!Number.isSafeInteger(asset.download_count) || asset.download_count < 0) return;
+          total += asset.download_count;
+          found = true;
+        }
+      }
+      if (releases.length < 100) break;
+    }
+    if (found) {
+      $("#download-total").textContent = total.toLocaleString("zh-CN");
+      $("#download-asof").hidden = true;
+    }
+  } catch { /* Keep the dated snapshot if a page is unavailable. */ }
+}
+syncDownloads();
