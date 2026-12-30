@@ -380,7 +380,8 @@ class RealEarthBackend:
 
     def _download(self, source, options, force=False):
         if source == "sat":
-            path = fetch_satellite_image(**options, allow_backup=self.config.get("gk2a_backup", True))
+            path = fetch_satellite_image(**options, quicklook=self.config.get("jma_quicklook", False),
+                                         allow_backup=self.config.get("gk2a_backup", True))
             if not path:
                 return None
             sat = Path(path).name.split("_", 1)[0]
@@ -389,12 +390,16 @@ class RealEarthBackend:
             name = GEOSTATIONARY_SATELLITES[sat]["name"]
             if sat != options["satellite"]:
                 name = "Himawari (GK2A 备用)"
+            quicklook = Path(path).name.startswith("himawari_jma_")
+            if quicklook:
+                name = "JMA Himawari · 快报 601px"
             stamp = observation_label(path)
             observed = observation_time(path)
             now = datetime.now().astimezone()
             delay = max(0, int((now - observed).total_seconds() / 60))
             meta = f"{stamp} · 检查 {now:%H:%M} · {delay} 分钟前观测"
-            archive_frame(sat, path)
+            if not quicklook:
+                archive_frame(sat, path)
             key = f"sat_{sat}"
         else:
             path = fetch_sdo_image(**options, force=force)
@@ -422,13 +427,16 @@ class RealEarthBackend:
                 if request != self._requests[source]:
                     return {"ok": False, "msg": "已忽略过期请求"}
                 previous = self._frames.get(source)
+                if (auto and source == "sat" and previous and previous["options"] == options
+                        and observation_time(frame["path"]) < observation_time(previous["path"])):
+                    return {"ok": False, "msg": "数据源返回旧图，已保留较新观测"}
                 same = source == "sat" and previous and previous["path"] == frame["path"]
                 self._frames[source] = frame
                 if source == "sat":
                     self.sat_image_path = frame["path"]
                 else:
                     self.sdo_image_path = frame["path"]
-            return dict(ok=True, image=preview, title=frame["title"], meta=frame["meta"],
+            return dict(ok=True, unchanged=bool(same), image=preview, title=frame["title"], meta=frame["meta"],
                         status=("暂无新观测 · " if same else "已更新 · ") + frame["title"])
         except Exception:
             logger.exception("获取失败 %s", source)
@@ -705,6 +713,11 @@ class RealEarthBackend:
         self._eval_js(f"window.on{label}Refreshing(true)")
         try:
             result = self._fetch(source, auto=True)
+            if source == "sat" and (not sync or pinned == options):
+                period = self.config.get("satellite_refresh_interval", 10) * 60
+                if not result["ok"] or result.get("unchanged"):
+                    period = min(period, 60)
+                self._clock.configure("sat", period, self.sat_auto_refresh)
             if result["ok"]:
                 self._eval_js(f"window.on{label}Refreshed(" + json.dumps(result) + ")")
             else:
@@ -733,6 +746,7 @@ class RealEarthBackend:
             "hd": self.config.get("hd", True),
             "auto_start": self.config.get("auto_start", False),
             "watermark": self.config.get("watermark", True),
+            "jma_quicklook": self.config.get("jma_quicklook", False),
             "gk2a_backup": self.config.get("gk2a_backup", True),
             **watermark_settings(self.config),
             "desktop_layout_v2": bool(self.config.get("desktop_layout_v2")),

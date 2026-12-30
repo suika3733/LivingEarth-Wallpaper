@@ -195,23 +195,57 @@ class Fixes(unittest.TestCase):
             return geo.fetch_satellite_image("gk2a", "natural_color", 2200, allow_backup=True)
         with patch.object(geo, "_get_time_code") as index, \
              patch.object(geo, "_fetch_and_compose", side_effect=lambda sat, *a, **kw: sat) as get:
-            index.side_effect = [(code(140), ""), (code(30), "")]
+            def ages(primary, backup):
+                def lookup(sat, color):
+                    age = primary if sat == "gk2a" else backup
+                    if age is None:
+                        raise OSError("offline")
+                    return code(age), ""
+                index.side_effect = lookup
+            ages(140, 30)
             self.assertEqual(fetch(), "himawari")
             self.assertEqual(get.call_args.args[1:3], ("natural_color", 2))
-            index.side_effect = [(code(35), "")]
-            self.assertEqual(fetch(), "gk2a")
-            index.side_effect = [(code(90), ""), (code(120), "")]
-            self.assertEqual(fetch(), "gk2a")
-            index.side_effect = [OSError(), (code(24), "")]
+            ages(25, 15)
             self.assertEqual(fetch(), "himawari")
-            index.side_effect = [(code(140), ""), (code(30), "")]
+            ages(15, 15)
+            self.assertEqual(fetch(), "gk2a")
+            ages(90, 120)
+            self.assertEqual(fetch(), "gk2a")
+            ages(None, 24)
+            self.assertEqual(fetch(), "himawari")
+            ages(140, 30)
             get.side_effect = [None, "primary"]
             self.assertEqual(fetch(), "primary")
             get.side_effect = lambda sat, *a, **kw: sat
-            index.side_effect = [(code(140), "")]
             self.assertEqual(geo.fetch_satellite_image("gk2a", allow_backup=False), "gk2a")
             self.assertEqual(geo.fetch_satellite_image("gk2a", time_code=code(140),
                                                       allow_backup=True), "gk2a")
+
+    def test_jma_midnight(self):
+        slot = datetime(2025, 1, 1, 0, 5, tzinfo=timezone.utc)
+        with patch.object(geo.urllib.request, "urlopen") as request:
+            response = request.return_value.__enter__.return_value
+            response.headers = {"Last-Modified": "Tue, 31 Dec 2024 00:02:00 GMT"}
+            with self.assertRaises(ValueError):
+                geo._jma_latest(slot)
+            response.headers = {"Last-Modified": "Wed, 01 Jan 2025 00:02:00 GMT"}
+            self.assertEqual(geo._jma_latest(slot)[0], 20241231235000)
+
+    def test_jma_priority(self):
+        with patch.object(geo, "_get_time_code", return_value=(20250101003000, "")), \
+             patch.object(geo, "_jma_latest") as latest, \
+             patch.object(geo, "_jma_image", return_value="quick") as quick, \
+             patch.object(geo, "_fetch_and_compose", return_value="hd"):
+            latest.return_value = (20250101003000, "")
+            self.assertEqual(geo.fetch_satellite_image(quicklook=True), "hd")
+            latest.return_value = (20250101004000, "")
+            self.assertEqual(geo.fetch_satellite_image(quicklook=True), "quick")
+            quick.side_effect = OSError("bad frame")
+            self.assertEqual(geo.fetch_satellite_image(quicklook=True), "hd")
+            latest.reset_mock()
+            geo.fetch_satellite_image(color="geocolor", quicklook=True)
+            geo.fetch_satellite_image(time_code=20250101003000, quicklook=True)
+            latest.assert_not_called()
 
     def test_backup_label_pinning_and_duplicates(self):
         app = backend.RealEarthBackend()

@@ -4,7 +4,7 @@ import threading
 from storage import staged_file
 
 CONFIG_LOCK = threading.RLock()
-APP_VERSION = "1.1.5"
+APP_VERSION = "1.1.6"
 from pathlib import Path
 
 APP_DIR = Path.home() / ".nasa_wallpaper"

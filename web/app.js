@@ -174,6 +174,7 @@
     $("set-apikey").value = settings.api_key || "";
     setSwitch("set-auto-update", settings.auto_update);
     setSwitch("set-hd", settings.hd);
+    setSwitch("set-jma", !!settings.jma_quicklook);
     setSwitch("set-gk2a-backup", settings.gk2a_backup !== false);
     setSwitch("set-auto-start", settings.auto_start);
     setSwitch("set-watermark", settings.watermark);
@@ -1089,6 +1090,7 @@
         desktop_zoom: Number($("set-scale").value),
         auto_update: $("set-auto-update").dataset.on === "true",
         hd: $("set-hd").dataset.on === "true",
+        jma_quicklook: $("set-jma").dataset.on === "true",
         gk2a_backup: $("set-gk2a-backup").dataset.on === "true",
         watermark: $("set-watermark").dataset.on === "true",
         watermark_size: Number($("wm-size").value),
@@ -1104,7 +1106,7 @@
       else window.alert(r.msg || "设置保存失败");
     };
     // 设置开关
-    ["set-auto-update", "set-gk2a-backup", "set-hd", "set-auto-start", "set-watermark"].forEach((id) => {
+    ["set-auto-update", "set-gk2a-backup", "set-jma", "set-hd", "set-auto-start", "set-watermark"].forEach((id) => {
       $(id).onclick = () => {
         setSwitch(id, $(id).dataset.on !== "true");
         if (id === "set-watermark") updateWatermarkPreview();

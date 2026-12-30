@@ -5,6 +5,8 @@
 """
 
 import datetime
+from email.utils import parsedate_to_datetime
+from io import BytesIO
 import json
 import logging
 import time
@@ -169,6 +171,7 @@ def fetch_satellite_image(
     force: bool = False,
     time_code: int | None = None,
     allow_backup: bool = False,
+    quicklook: bool = False,
 ) -> str | None:
     """获取地球静止卫星合成图像
 
@@ -195,36 +198,83 @@ def fetch_satellite_image(
         scale = _calc_scale(satellite, target_size)
         if time_code is not None:
             return _fetch_and_compose(satellite, color, scale, time_code, force=force)
-        if satellite != "gk2a" or not allow_backup:
+        quicklook = quicklook and color == "natural_color" and (
+            satellite == "himawari" or (satellite == "gk2a" and allow_backup))
+        if not quicklook and (satellite != "gk2a" or not allow_backup):
             latest, _ = _get_time_code(satellite, color)
             return _fetch_and_compose(satellite, color, scale, latest, force=force)
 
-        def latest_code(sat):
-            try:
-                return _get_time_code(sat, color)[0]
-            except Exception as exc:
-                logger.warning("无法读取 %s 时间列表: %s", sat, exc)
-                return None
+        sources = [satellite]
+        if satellite == "gk2a":
+            sources.append("himawari")
+        now = datetime.datetime.now(datetime.timezone.utc)
+        ceiling = int(now.strftime("%Y%m%d%H%M%S"))
+        candidates = []
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            jobs = {sat: pool.submit(_get_time_code, sat, color) for sat in sources}
+            if quicklook:
+                jobs["jma"] = pool.submit(_jma_latest, now)
+            for sat, job in jobs.items():
+                try:
+                    code = job.result()[0]
+                    if 0 < code <= ceiling:
+                        candidates.append((sat, code))
+                except Exception as exc:
+                    logger.warning("%s 时间列表不可用: %s", sat, exc)
 
-        def download(sat, code):
-            if code is None:
-                return None
+        # Stable sorting preserves the selected satellite and HD on ties.
+        for sat, code in sorted(candidates, key=lambda item: item[1], reverse=True):
             try:
-                return _fetch_and_compose(sat, color, _calc_scale(sat, target_size),
-                                          code, force=force)
-            except Exception as exc:
-                logger.warning("%s 影像下载失败: %s", sat, exc)
-                return None
-
-        primary = latest_code("gk2a")
-        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
-        if primary is None or primary <= int(cutoff.strftime("%Y%m%d%H%M%S")):
-            backup = latest_code("himawari")
-            if backup and (primary is None or backup > primary):
-                result = download("himawari", backup)
+                if sat == "jma":
+                    result = _jma_image(code)
+                else:
+                    result = _fetch_and_compose(sat, color, _calc_scale(sat, target_size),
+                                                code, force=force)
                 if result:
                     return result
-        return download("gk2a", primary)
+            except Exception as exc:
+                logger.warning("%s 影像下载失败: %s", sat, exc)
+        return None
     except Exception as e:
         logger.error(f"fetch_satellite_image error: {e}")
         return None
+
+
+def _jma_request(slot, method):
+    # JMA reuses the same HHMM filename every day. Check HEAD and GET separately.
+    url = f"https://www.data.jma.go.jp/mscweb/data/himawari/img/fd_/fd__trm_{slot:%H%M}.jpg"
+    req = urllib.request.Request(url, method=method, headers={"Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=5) as response:
+        modified = parsedate_to_datetime(response.headers["Last-Modified"])
+        if not 0 <= (modified - slot).total_seconds() < 3600:
+            raise ValueError("JMA 时次不匹配")
+        if method == "GET":
+            return response.read(2000000)
+
+
+def _jma_latest(now):
+    slot = now.replace(minute=now.minute // 10 * 10, second=0, microsecond=0)
+    for age in (10, 20, 30):
+        candidate = slot - datetime.timedelta(minutes=age)
+        try:
+            _jma_request(candidate, "HEAD")
+            return int(candidate.strftime("%Y%m%d%H%M%S")), None
+        except (ValueError, KeyError, TypeError):
+            continue
+    raise ValueError("无近期 JMA 快报")
+
+
+def _jma_image(code):
+    path = SATELLITE_CACHE_DIR / "complete" / f"himawari_jma_trm_0_{code}.jpg"
+    if not path.exists():
+        slot = datetime.datetime.strptime(str(code), "%Y%m%d%H%M%S").replace(
+            tzinfo=datetime.timezone.utc)
+        data = _jma_request(slot, "GET")
+        with Image.open(BytesIO(data)) as image:
+            if image.format != "JPEG" or image.size != (601, 601):
+                raise ValueError("无效的 JMA 快报")
+            image.load()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with staged_file(path) as tmp:
+            Path(tmp).write_bytes(data)
+    return str(path)
