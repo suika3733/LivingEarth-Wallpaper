@@ -58,8 +58,8 @@ h2{font-size:clamp(32px,3.3vw,48px);line-height:1.32;letter-spacing:-.035em}
 .modes span{display:none;font-size:16px;color:var(--dim);margin-top:9px}
 .modes button[aria-pressed=true] span{display:block}
 .modes button:hover{color:var(--cyan)}
-figure{filter:drop-shadow(0 16px 40px #0005)}
-figure img{display:block;width:100%;border-radius:12px;border:1px solid #ffffff26}
+figure{border-radius:12px;overflow:hidden;aspect-ratio:1184/741;box-shadow:0 16px 40px #0005}
+figure img{display:block;width:calc(100% + 8px);height:calc(100% + 8px);margin:-4px;object-fit:cover;border:0}
 .faq{align-items:start}
 details+details{border-top:1px solid var(--line)}
 summary{padding:18px 0;cursor:pointer;list-style:none;font-size:18px;display:flex;justify-content:space-between;gap:16px}
@@ -100,3 +100,15 @@ section{padding:62px 0}.feature h2{text-align:center;margin-bottom:30px}.modes{w
 .wechat-handle>a{font:18px Consolas,monospace;letter-spacing:.03em;color:var(--cyan);border-bottom:1px solid #7ee2ff66}
 .wechat-handle>a:hover{color:white}
 @media(max-width:760px){.contact>div:first-child{max-width:100%}}
+
+.actions{flex-wrap:wrap;gap:14px 24px}
+.download{white-space:nowrap;gap:10px}
+.release-version{font:600 14px/1.4 system-ui;letter-spacing:.02em}
+.download .release-version{border-left:1px solid #ffffff59;padding-left:10px}
+footer .release-version{color:var(--cyan);margin-left:4px}
+.highlights{margin-top:64px;border-top:1px solid var(--line);padding-top:42px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5%}
+.highlights svg{display:block;stroke:var(--cyan);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;fill:none;width:32px;height:32px}
+.highlights h3{font-size:20px;margin:16px 0 8px;font-weight:600}
+.highlights p{font-size:15px}
+@media(max-width:940px){.actions{gap:12px 16px}.download{padding:12px 15px;gap:8px;font-size:15px}}
+@media(max-width:760px){.highlights{grid-template-columns:1fr;gap:28px;margin-top:36px;padding-top:32px}.highlights article{padding-left:46px;position:relative}.highlights svg{position:absolute;left:0;top:3px;width:28px;height:28px}.highlights h3{margin:0 0 4px;font-size:18px}}

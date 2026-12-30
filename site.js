@@ -101,3 +101,16 @@ $("#copy-wechat").onclick = async () => {
     status.textContent = "已选中微信号，请手动复制";
   }
 };
+
+// Keep the baked-in release label when GitHub is unreachable or rate-limited.
+async function syncRelease() {
+  try {
+    const response = await fetch("https://api.github.com/repos/suika3733/LivingEarth-Wallpaper/releases/latest", {referrerPolicy:"no-referrer"});
+    if (!response.ok) return;
+    const {tag_name, draft, prerelease, assets} = await response.json();
+    if (draft || prerelease || !/^v\d+\.\d+\.\d+$/.test(tag_name) ||
+        !assets.some(a => a.name === "LivingEarth-Wallpaper.exe" && a.state === "uploaded")) return;
+    document.querySelectorAll(".release-version").forEach(el => el.textContent = tag_name);
+  } catch { /* The download links always target the latest Windows build. */ }
+}
+syncRelease();

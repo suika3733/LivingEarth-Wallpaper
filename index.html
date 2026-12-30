@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LivingEarth Wallpaper · 把真实的地球带到 Windows 桌面</title>
-<meta name="description" content="免费开源的 Windows 卫星壁纸软件。跟随真实卫星影像看地球昼夜交替，回放云层变化，探索 NASA 每日天文图片与太阳观测。">
+<meta name="description" content="免费开源的 Windows 卫星壁纸软件。跟随真实卫星影像看昼夜交替，标记城市、追踪天宫空间站，用星空和地球弧面定制你的桌面。">
 <meta name="theme-color" content="#040912">
 <link rel="canonical" href="https://realearth.online/">
 <link rel="icon" href="logo.png">
-<link rel="stylesheet" href="site.css">
-<script src="site.js" defer></script>
+<link rel="stylesheet" href="site.css?v=130a">
+<script src="site.js?v=130a" defer></script>
 </head>
 <body>
 <div class="sky" id="top">
@@ -25,7 +25,7 @@
 <div class="eyebrow">WINDOWS 卫星壁纸</div>
 <h1>把地球的昼夜<br>带到你的桌面</h1>
 <p>跟随真实卫星影像，看晨光掠过海岸，云层越过大陆。让 Windows 桌面随地球一起变化。</p>
-<div class="actions"><a class="download" href="https://github.com/suika3733/LivingEarth-Wallpaper/releases/latest/download/LivingEarth-Wallpaper.exe"><svg width="19" height="19" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M0 0h9.2v9.2H0zm10.8 0H20v9.2h-9.2zM0 10.8h9.2V20H0zm10.8 0H20V20h-9.2z"/></svg>下载 Windows 版</a><a class="notes" href="https://github.com/suika3733/LivingEarth-Wallpaper/releases/latest">更新日志</a></div>
+<div class="actions"><a class="download" href="https://github.com/suika3733/LivingEarth-Wallpaper/releases/latest/download/LivingEarth-Wallpaper.exe"><svg width="19" height="19" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M0 0h9.2v9.2H0zm10.8 0H20v9.2h-9.2zM0 10.8h9.2V20H0zm10.8 0H20V20h-9.2z"/></svg>下载 Windows 版 <span class="release-version">v1.3.0</span></a><a class="notes" href="https://github.com/suika3733/LivingEarth-Wallpaper/releases/latest">更新日志</a></div>
 <small>Windows 10 / 11 · 64 位 · 免费开源</small>
 </div>
 <div class="planet">
@@ -44,18 +44,37 @@
 <h2>从地球到深空</h2>
 <div class="show">
 <div class="modes">
-<button type="button" aria-pressed="true" data-img="satellite.jpg">卫星影像<span>在六颗卫星的视角间切换，选择自然色或带夜景的地球色，定时刷新桌面。</span></button>
+<button type="button" aria-pressed="true" data-img="satellite.jpg">卫星影像<span>从六颗卫星的 17 种影像组合中选择。打开数据源管理中心，比较观测延迟与分辨率，锁定喜欢的来源，或让软件自动择新。</span></button>
 <button type="button" aria-pressed="false" data-img="timelapse.png">时间流逝<span>把归档的卫星影像连成动画，回看一天的云系变化，或设为动态壁纸。</span></button>
 <button type="button" aria-pressed="false" data-img="apod.jpg">每日天文图片<span>从 NASA 每日天文图片里挑选星系、星云、极光与行星，换一张深空桌面。</span></button>
 <button type="button" aria-pressed="false" data-img="sdo.jpg">太阳观测<span>切换 NASA SDO 的不同观测波段，近看太阳黑子与日冕的细节。</span></button>
 </div>
 <figure><img id="screen" src="satellite.jpg" alt="卫星影像功能界面" loading="lazy"></figure>
 </div>
+<div class="highlights">
+<article>
+<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 25Q16 10 30 25M3 30Q16 16 29 30M10 3l1.4 5.6L17 10l-5.6 1.4L10 17l-1.4-5.6L3 10l5.6-1.4Z"/><path d="M24 5v7m-3.5-3.5h7"/></svg>
+<h3>把地平线带到桌面</h3>
+<p>一键切换全景、半球、地球弧面和地平线。打开模拟星空，再拖动地球，给桌面图标留出空间。</p>
+</article>
+<article>
+<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M25 12c0 7-9 15-9 15S7 19 7 12a9 9 0 1 1 18 0Z"/><circle cx="16" cy="12" r="3.5"/><path d="M7 23C-3 26 4 30 16 30s19-4 9-7"/></svg>
+<h3>从太空找到你的城市</h3>
+<p>搜索城市名或手动输入经纬度，在卫星壁纸上标出你的位置。城市在画面之外时，标记会自动隐藏。</p>
+</article>
+<article>
+<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10"/><ellipse cx="16" cy="16" rx="17" ry="5" transform="rotate(-36 16 16)"/><circle cx="26" cy="5" r="2.5" fill="currentColor"/></svg>
+<h3>追踪天宫空间站</h3>
+<p>在地图上查看天宫的推算位置、高度和前后各 45 分钟的轨迹。也可以把轨迹叠加到卫星壁纸上。</p>
+</article>
+</div>
 </section>
 <section class="wrap faq" id="faq">
 <h2>常见问题</h2>
 <div>
 <details open><summary>如何设置第一张卫星壁纸？</summary><p>在 Windows 上下载并运行 LivingEarth-Wallpaper.exe，打开「卫星影像」，选择卫星并获取影像。预览后点击「设为壁纸」。需要持续刷新时，请同时开启设置中的「自动更新壁纸」和卫星页的「自动刷新」。</p></details>
+<details><summary>如何升级到最新版本？</summary><p>从 v1.3.0 起，点击软件侧栏的「检查更新」，确认后即可下载、校验并重启。更早版本请先退出系统托盘里的程序，再用本页下载的 EXE 替换旧文件。</p></details>
+<details><summary>如何设置星空、城市和天宫轨迹？</summary><p>打开「设置 → 壁纸位置与大小」，选择构图并勾选需要的图层，再点击「保存并设为卫星壁纸」。图层只用于非平铺卫星壁纸。天宫地图每 15 秒更新一次，桌面轨迹随壁纸刷新。</p></details>
 <details><summary>网页上的地球是实时画面吗？</summary><p>这里回放的是 2026 年 11 月 8 日的 99 幅亚太卫星影像，时间以 UTC 显示。客户端从数据源获取最新可用影像，实际延迟取决于卫星观测和数据发布进度。</p></details>
 <details><summary>最小化后如何找回主窗口？</summary><p>点击 Windows 时钟旁的 LivingEarth 托盘图标即可恢复。若图标被折叠，请展开隐藏图标。右键菜单可以退出程序。</p></details>
 <details><summary>如何关闭壁纸上的水印？</summary><p>在客户端「设置」中关闭「壁纸显示来源和时间」并保存，然后重新点击「设为壁纸」。原始卫星图片不会被修改。</p></details>
@@ -69,6 +88,6 @@
 <a class="notes" href="https://github.com/suika3733/LivingEarth-Wallpaper/issues">在 GitHub 反馈问题</a></div>
 <div class="wechat-code"><span><img src="wechat.png" width="760" height="760" loading="lazy" alt="LivingEarth Wallpaper 开发者的微信二维码"></span><p>微信扫一扫</p></div>
 </section>
-<footer class="wrap"><span>LivingEarth Wallpaper</span><span>地球影像 · JMA / CIRA RAMMB</span><a href="#contact">联系我们</a><a href="https://github.com/suika3733/LivingEarth-Wallpaper/issues">反馈问题</a><a href="https://github.com/suika3733/LivingEarth-Wallpaper/releases/latest/download/LivingEarth-Wallpaper.exe">下载 Windows 版</a></footer>
+<footer class="wrap"><span>LivingEarth Wallpaper</span><span>地球影像 · JMA / CIRA RAMMB</span><a href="#contact">联系我们</a><a href="https://github.com/suika3733/LivingEarth-Wallpaper/issues">反馈问题</a><a href="https://github.com/suika3733/LivingEarth-Wallpaper/releases/latest/download/LivingEarth-Wallpaper.exe">下载 Windows 版 <span class="release-version">v1.3.0</span></a></footer>
 </body>
 </html>
