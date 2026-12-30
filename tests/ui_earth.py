@@ -19,9 +19,12 @@ def run():
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         points = [[30, (i*2+170+180)%360-180, 400] for i in range(181)]
+        checks = iter([dict(ok=False, msg="连接超时"),
+                       dict(ok=True, available=False, current=backend.APP_VERSION, notes="test"),
+                       dict(ok=True, available=True, tag="v9.0.1", size=None, notes="GitHub")])
         for name, fn in {
             "init": app.get_initial_state, "save_settings": app.save_settings,
-            "check_release": lambda: dict(ok=True, available=False, current="1.3.0", notes="test"),
+            "check_release": lambda: next(checks),
             "track_station": lambda: dict(ok=True, current=points[90], points=points,
                                            time="10:00", epoch="01-01 09:00"),
             "search_city": lambda q: [dict(name=q, lat=30.29, lon=120.16, region="浙江")]
@@ -41,7 +44,12 @@ def run():
         page.wait_for_selector("#settings-modal", state="hidden")
         assert app.config["desktop_y"] == 136 and app.config["stars"]
         page.click("#release-open")
+        page.get_by_text("连接超时", exact=True).wait_for()
+        page.click("#release-retry")
         page.get_by_text("当前已是最新版本", exact=False).wait_for()
+        page.click("#release-retry")
+        page.get_by_text("发现 v9.0.1", exact=True).wait_for()
+        assert page.is_visible("#release-install")
         page.keyboard.press("Escape")
         page.click("#station-open")
         page.wait_for_function("document.getElementById('station-message').textContent.includes('400 km')")

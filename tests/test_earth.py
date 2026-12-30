@@ -87,6 +87,51 @@ class EarthTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(),b"updated")
             self.assertEqual(target.with_suffix(".exe.bak").read_bytes(),b"original")
 
+    def test_api_timeout_uses_release_page(self):
+        with patch.object(updates.requests, "get") as get:
+            page = get.return_value
+            web = page.__enter__.return_value
+            web.status_code = 302
+            web.headers = {"Location": updates.RELEASES + "/tag/v9.0.1"}
+            get.side_effect = [updates.requests.Timeout(), page]
+            info = updates.latest()
+            self.assertTrue(info["available"])
+            self.assertEqual(info["tag"], "v9.0.1")
+            self.assertIsNone(info["size"])
+            self.assertFalse(get.call_args.kwargs["allow_redirects"])
+
+    def test_rate_limit_and_offline(self):
+        response = updates.requests.Response()
+        response.status_code = 403
+        response.headers["X-RateLimit-Remaining"] = "0"
+        with patch.object(updates.requests, "get", side_effect=[response, updates.requests.Timeout()]):
+            with self.assertRaisesRegex(updates.CheckFailed, "上限.*超时"):
+                updates.latest()
+
+    def test_invalid_redirect_is_not_a_release(self):
+        with patch.object(updates.requests, "get") as get:
+            page = get.return_value.__enter__.return_value
+            page.status_code = 302
+            page.headers = {"Location": "https://example.com/tag/v9.0.0"}
+            get.return_value.json.return_value = {}
+            with self.assertRaises(updates.CheckFailed):
+                updates.latest()
+
+    def test_fallback_download_still_requires_checksum(self):
+        data = b"test"
+        with tempfile.TemporaryDirectory() as folder, patch.object(updates.requests, "get") as get:
+            get.return_value.text = hashlib.sha256(data).hexdigest()+"  "+updates.ASSET
+            response = get.return_value.__enter__.return_value
+            response.headers = {}
+            response.iter_content.return_value = [data]
+            path = Path(folder)/"sample"
+            info = dict(tag="v9.0.1", size=None)
+            updates.download(info, path, lambda x: None)
+            self.assertEqual(path.read_bytes(),data)
+            response.iter_content.return_value = [b"bad"]
+            with self.assertRaises(ValueError):
+                updates.download(info, path.with_suffix(".bad"), lambda x: None)
+
     def test_versions(self):
         self.assertGreater(updates.version("v1.10.0"), updates.version("1.9.1"))
         with self.assertRaises(ValueError):

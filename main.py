@@ -186,8 +186,17 @@ class Api:
     def check_release(self):
         try:
             return updates.latest()
-        except Exception:
-            return dict(ok=False, msg="无法获取正式版信息，请检查 GitHub 连接后重试")
+        except updates.CheckFailed as exc:
+            return dict(ok=False, msg=str(exc))
+        except Exception as exc:
+            return dict(ok=False, msg="检查更新失败：" + type(exc).__name__)
+
+    def open_releases(self):
+        try:
+            os.startfile(updates.RELEASES + "/latest")
+            return {"ok": True}
+        except OSError:
+            return {"ok": False}
 
     def install_release(self, tag):
         if not self._updating.acquire(blocking=False):
@@ -198,6 +207,10 @@ class Api:
             updates.launch_update(tag, progress)
         except Exception as exc:
             self._updating.release()
+            if isinstance(exc, updates.CheckFailed):
+                return dict(ok=False, msg=str(exc))
+            if isinstance(exc, updates.requests.RequestException):
+                return dict(ok=False, msg="下载失败：" + updates.describe(exc))
             return dict(ok=False, msg=str(exc) if type(exc) is ValueError else
                         "更新未完成，请检查网络、程序目录写权限和剩余空间")
         return self.quit_app()

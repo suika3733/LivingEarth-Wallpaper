@@ -22,13 +22,42 @@ def version(text):
     return tuple(map(int, text.lstrip("v").split(".")))
 
 
-def latest():
-    response = requests.get(API, timeout=(6, 12), headers={"Cache-Control":"no-cache"})
+RELEASES = f"https://github.com/{REPO}/releases"
+HEADERS = {"Cache-Control": "no-cache", "User-Agent": f"LivingEarth-Wallpaper/{APP_VERSION}"}
+
+
+def describe(exc):
+    if isinstance(exc, requests.exceptions.SSLError):
+        return "证书验证失败，请检查系统时间和证书"
+    if isinstance(exc, requests.exceptions.ProxyError):
+        return "代理连接失败，请检查系统代理"
+    if isinstance(exc, requests.Timeout):
+        return "连接超时"
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        r = exc.response
+        if r.status_code == 429 or (r.status_code == 403 and r.headers.get("X-RateLimit-Remaining") == "0"):
+            return "请求次数已达上限，请稍后重试"
+        return f"HTTP {r.status_code}"
+    if isinstance(exc, requests.ConnectionError):
+        return "无法连接，请检查网络"
+    if type(exc) is ValueError:
+        return str(exc)
+    return "返回数据异常"
+
+
+class CheckFailed(Exception):
+    pass
+
+
+def _api_release():
+    response = requests.get(API, timeout=(5, 8), headers=HEADERS)
     response.raise_for_status()
     data = response.json()
     tag = data["tag_name"]
     if data.get("draft") or data.get("prerelease") or not tag.startswith("v"):
         raise ValueError("没有可用的正式版")
+    if version(tag) < version(APP_VERSION):
+        raise ValueError("返回的版本早于本机版本")
     available = version(tag) > version(APP_VERSION)
     result = dict(ok=True, tag=tag, available=available, current=APP_VERSION,
                   notes=(data.get("body") or "")[:900])
@@ -41,6 +70,33 @@ def latest():
             raise ValueError("文件大小异常")
         result.update(size=item["size"], digest=item.get("digest"))
     return result
+
+
+def _web_release():
+    # Read only GitHub's redirect, never follow an arbitrary URL from Location.
+    with requests.get(RELEASES + "/latest", headers=HEADERS, timeout=(9, 12),
+                      allow_redirects=False, stream=True) as response:
+        response.raise_for_status()
+        prefix = RELEASES + "/tag/"
+        location = response.headers.get("Location", "")
+        if response.status_code not in (301, 302, 303, 307, 308) or not location.startswith(prefix):
+            raise ValueError("正式版页面未返回有效版本")
+        tag = location[len(prefix):]
+        if not tag.startswith("v") or version(tag) < version(APP_VERSION):
+            raise ValueError("正式版页面版本异常")
+        return dict(ok=True, tag=tag, available=version(tag) > version(APP_VERSION),
+                    current=APP_VERSION, size=None,
+                    notes="版本来自 GitHub 正式版页面。下载后将校验 SHA-256 并自检。")
+
+
+def latest():
+    errors = []
+    for label, check in (("GitHub API", _api_release), ("正式版页面", _web_release)):
+        try:
+            return check()
+        except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
+            errors.append(label + "：" + describe(exc))
+    raise CheckFailed("；".join(errors))
 
 
 def download(release, path, progress):
@@ -57,15 +113,22 @@ def download(release, path, progress):
     total = 0
     with requests.get(prefix+ASSET, stream=True, timeout=(30, 90)) as response:
         response.raise_for_status()
+        size = release.get("size")
+        if size is None:
+            length = response.headers.get("Content-Length")
+            if length and length.isdecimal():
+                size = int(length)
+                if not 0 < size <= 300_000_000:
+                    raise ValueError("文件大小异常")
         with path.open("xb") as output:
             for chunk in response.iter_content(512*1024):
                 total += len(chunk)
-                if total > release["size"]:
+                if total > (size or 300_000_000):
                     raise ValueError("下载大小异常")
                 digest.update(chunk)
                 output.write(chunk)
-                progress(total*100//release["size"])
-    if total != release["size"] or digest.hexdigest() != expected:
+                progress(total*100//size if size else -1)
+    if not total or (size and total != size) or digest.hexdigest() != expected:
         raise ValueError("下载校验失败，保留当前版本")
 
 

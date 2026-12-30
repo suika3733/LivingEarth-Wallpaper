@@ -105,29 +105,41 @@
   const install = get("release-install"), bar = get("release-bar");
   let updating = false, tag;
   window.updateProgress = value => {
+    if (value < 0) {
+      bar.removeAttribute("value");
+      status.textContent = "正在下载更新…";
+      return;
+    }
     bar.value = value;
     status.textContent = value<100 ? "正在下载 "+value+"%" : "正在校验并自检，请稍候…";
+  };
+  const retry = get("release-retry");
+  retry.onclick = () => get("release-open").click();
+  get("release-page").onclick = async () => {
+    if (!(await api().open_releases()).ok) notes.textContent = "请在浏览器访问 github.com/suika3733/LivingEarth-Wallpaper/releases/latest";
   };
   get("release-open").onclick = async () => {
     get("release-modal").classList.add("show");
     if (updating) return;
     updating = true;
+    retry.disabled = true;
     status.textContent = "正在检查正式版…";
     notes.textContent = "";
     install.hidden = bar.hidden = true;
     try {
       const result = await api().check_release();
-      if (!result.ok) { status.textContent = result.msg; return; }
+      if (!result.ok) { status.textContent = result.msg; notes.textContent = "请重新检查，或打开正式版页面手动下载。"; return; }
       tag = result.tag;
-      status.textContent = result.available ? "发现 "+tag+" · "+(result.size/1048576).toFixed(1)+" MB" : "当前已是最新版本 v"+result.current;
+      status.textContent = result.available ? "发现 "+tag+(result.size ? " · "+(result.size/1048576).toFixed(1)+" MB" : "") : "当前已是最新版本 v"+result.current;
       notes.textContent = result.notes;
       install.hidden = !result.available;
     } catch { status.textContent = "检查失败，请稍后重试"; }
-    finally { updating = false; }
+    finally { updating = false; retry.disabled = false; }
   };
   install.onclick = async () => {
     if (updating || !window.confirm("安装 "+tag+" 后程序将退出并重启。请先完成导出并保存设置。")) return;
     updating = true;
+    retry.disabled = true;
     install.hidden = true; bar.hidden = false;
     window.updateProgress(0);
     try {
@@ -136,6 +148,6 @@
     } catch (error) {
       status.textContent = error.message || "更新失败，请重试";
       bar.hidden = true; install.hidden = false;
-    } finally { updating = false; }
+    } finally { updating = false; retry.disabled = false; }
   };
 })();
