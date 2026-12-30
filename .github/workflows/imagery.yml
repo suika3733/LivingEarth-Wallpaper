@@ -1,0 +1,28 @@
+name: Verify imagery source
+on:
+  push:
+    branches: [diagnostics/asia-hd]
+permissions: {}
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: pip install pillow requests
+      - shell: python
+        run: |
+          import requests,io,re,concurrent.futures as cf
+          from PIL import Image
+          def probe(u):
+           try:
+            r=requests.get(u,timeout=15)
+            v=r.text[:90] if not r.content.startswith((b'\xff\xd8',b'\x89PNG')) else Image.open(io.BytesIO(r.content)).size
+            if isinstance(v,str) and 'Index of' in r.text[:500]:v=re.findall('href="([^"]+)"',r.text)[-10:]
+            print("CHECK",u,r.status_code,r.headers.get("Last-Modified"),repr(v))
+           except Exception as e: print("CHECK",u,str(e)[:70])
+          
+          for u in ['https://www.weather.go.kr/w/resources/js/app-2021/app-image-sat-gk2a.js','https://www.cwa.gov.tw/V8/C/W/OBS_Sat.html','https://www.cwa.gov.tw/V8/assets/js/OBS_Sat.js','https://www.weather.go.kr/w/image/sat/gk2a.do']:
+           t=requests.get(u,timeout=15).text
+           print('CHECK',u,[s.strip()[:200] for s in t.splitlines() if any(w in s.lower() for w in ['.png','.jpg','/sat/','url:', 'fd_', 'fdsk','obs_sat.js','.ajax','/cgi','fileurl','fd"', '전구','truecolor','trgb','/data/sat'])][:25])
+          for u in ['https://www.cwa.gov.tw/Data/satellite/LCC_VIS_TRGB_1000/LCC_VIS_TRGB_1000.jpg','https://www.cwa.gov.tw/Data/satellite/FDK_VIS_TRGB_1000/FDK_VIS_TRGB_1000.jpg','https://www.cwa.gov.tw/Data/satellite/FD_VIS_TRGB_1000/FD_VIS_TRGB_1000.jpg']:probe(u)
+          
