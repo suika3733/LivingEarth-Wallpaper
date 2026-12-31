@@ -68,11 +68,23 @@ def run():
         page.fill("#birthday", "2000-01-01")
         page.fill("#focus_minutes", "15")
         page.check("#hud_enabled")
+        page.check("#life_enabled")
+        page.select_option("#life_position", "tl")
+        page.click('[data-pref="5"]')
+        page.select_option("#scene_theme", "base")
+        page.check("#moon")
+        page.check("#twinkle")
         page.click("#set-save")
         page.wait_for_selector("#settings-modal", state="hidden")
         assert app.config["desktop_y"] == 136 and app.config["stars"]
         assert app.config["hud_enabled"] and app.config["weather_enabled"]
+        assert app.config["life_position"] == "tl" and app.config["scene_theme"] == "base"
+        assert app.config["moon"] and app.config["twinkle"]
+        page.click("#focus-quick")
+        assert "暂停" in page.inner_text("#focus-quick")
+        page.click("#focus-quick")
         page.click("#mission-open")
+        page.click("#reset-focus")
         page.wait_for_function("document.getElementById('weather-now').textContent.includes('21°C')")
         assert "天" in page.inner_text("#earth-days")
         assert page.inner_text("#clock") == "15:00"

@@ -99,6 +99,22 @@ jobs:
           sha256sum --check SHA256SUMS.txt
           current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
           test "$current" = "$GITHUB_SHA"
+          if [[ "$TAG" == "v1.5.0" ]]; then
+            original=6e23174d16d22ee3425c2e7b750925d7f8083891
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$original"
+            export GH_REPO="$GITHUB_REPOSITORY"
+            mkdir previous
+            gh release download "$TAG" -p LivingEarth-Wallpaper.exe -p SHA256SUMS.txt -D previous
+            (cd previous && sha256sum --check SHA256SUMS.txt && echo "3b5ae8c5cf71155402346b4fd58504628e3e12dca4e85cf8c7e352fe8c6c6c1d  LivingEarth-Wallpaper.exe" | sha256sum --check)
+            zip -j original-1.5.0.zip previous/*
+            gh release upload "$TAG" original-1.5.0.zip
+            echo "本次增强版源码 https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA （原标签及自动源码包仍对应初版）" >> RELEASE_NOTES.md
+            trap 'gh release upload "$TAG" previous/LivingEarth-Wallpaper.exe previous/SHA256SUMS.txt --clobber' ERR
+            gh release upload "$TAG" LivingEarth-Wallpaper.exe SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --notes-file RELEASE_NOTES.md
+            trap - ERR
+            exit 0
+          fi
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
             echo "Tag $TAG already exists; refusing to replace it"
             exit 1

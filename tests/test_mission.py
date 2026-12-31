@@ -27,3 +27,13 @@ class MissionTests(unittest.TestCase):
         get.side_effect = requests.Timeout()
         self.assertFalse(mission.weather(dict(cfg, city_lon=10))["ok"])
         self.assertEqual(get.call_count, 2)
+
+    def test_moon_and_themes(self):
+        from PIL import Image
+        import cosmos
+        new, full = [cosmos.lunar_disc(60, phase) for phase in (0, 180)]
+        self.assertLess(new.getpixel((30,30))[0], full.getpixel((30,30))[0])
+        for theme in ("base", "port"):
+            im = Image.new("RGB", (800, 600))
+            cosmos.foreground(im, dict(moon=True, scene_theme=theme),400,300,500,500)
+            self.assertTrue(im.getbbox())

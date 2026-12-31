@@ -886,3 +886,10 @@ button.side-btn { border: 0; background: transparent; font-family: inherit; }
 #clock { font-size:36px; }
 #elapsed { width:100%; height:6px; accent-color:#47e3cf; margin-bottom:10px; }
 #mission-modal .modal-body > * { flex-shrink:0; }
+
+.orbit-columns { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:10px 0; }
+.orbit-columns .text-input { margin-top:6px; width:100%; }
+.orbit-options { gap:14px; }
+#focus-quick { color:#ffc197; }
+.sidebar-bottom { overflow-y:auto; }
+#preferences button { flex:auto; }

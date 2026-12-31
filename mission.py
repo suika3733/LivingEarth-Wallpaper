@@ -6,10 +6,22 @@ import requests
 
 DEFAULTS = dict(birthday="", weather_enabled=False, hud_enabled=False,
                 focus_minutes=25, rest_minutes=5, focus_sound=True)
+DEFAULTS.update(life_enabled=False, life_position="br", hud_position="bl",
+                hud_scale=100, hud_color="cyan", show_frame=True, show_location=True,
+                show_stamp=True, show_utc=True, moon=False, halo=False,
+                twinkle=False, meteors=False, scene_theme="none")
 _cache = {}
 
 
 def validate(values):
+    for key in ("life_position", "hud_position"):
+        if values[key] not in "tl tc tr ml mc mr bl bc br".split():
+            raise ValueError
+    if values["scene_theme"] not in ("none", "port", "base") or values["hud_color"] not in ("cyan", "amber", "mint"):
+        raise ValueError
+    values["hud_scale"] = int(values["hud_scale"])
+    if not 65 <= values["hud_scale"] <= 150:
+        raise ValueError
     if values["birthday"]:
         born = date.fromisoformat(values["birthday"])
         if born > date.today():

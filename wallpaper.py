@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import winreg
+import cosmos
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -280,7 +281,8 @@ def decorate(canvas, original, layout, sat, cfg):
         tw, th = (w,h) if style == "stretch" else (dim,dim)
         cx, cy = w/2, h/2
     draw = ImageDraw.Draw(canvas)
-    if cfg.get("stars"):
+    cosmos.background(canvas, cfg, cx, cy, tw, th)
+    if cfg.get("stars") or cfg.get("twinkle"):
         rng = random.Random(1709)
         for _ in range(w*h//950):
             x,y = rng.randrange(w),rng.randrange(h)
@@ -292,12 +294,14 @@ def decorate(canvas, original, layout, sat, cfg):
                 draw.line((x,y-1,x,y+1), fill=(50,70,100))
             draw.point((x,y), fill=(v*8//10,v*9//10,v))
 
+    cosmos.foreground(canvas, cfg, cx, cy, tw, th)
+
     def xy(lat, lon, *_):
         point = project(sat, lat, lon)
         if point:
             return (cx+(point[0]-.5)*tw, cy+(point[1]-.5)*th)
 
-    def mark(point, label, color):
+    def mark(point, label, color, above=""):
         if not point:
             return
         x,y = point
@@ -306,9 +310,13 @@ def decorate(canvas, original, layout, sat, cfg):
         radius = max(4, round(h/210))
         draw.ellipse((x-radius,y-radius,x+radius,y+radius), fill=color, outline="white", width=2)
         font = _font(_CJK, max(13, round(h/70)))
-        width = draw.textlength(label, font=font)
+        width = max(draw.textlength(t, font=font) for t in (label, above))
         left = x+radius+6 if x+width+radius+10<w else max(2,x-width-radius-6)
-        draw.text((left,max(1,min(y-12,h-28))),label,fill=color,font=font,
+        gap = font.size + 7 if above else 0
+        top = max(gap+2, min(y-font.size*.65,h-font.size-8))
+        if above:
+            draw.text((left,top-gap),above,fill="#ffffff",font=font,stroke_width=2,stroke_fill="#061322")
+        draw.text((left,top),label,fill=color,font=font,
                   stroke_width=2,stroke_fill="#061322")
 
     orbit = cfg.get("_track", {})
@@ -320,9 +328,10 @@ def decorate(canvas, original, layout, sat, cfg):
                 draw.line([prev,point], fill="#58dcff" if i<=90 else "#fae5a0", width=max(2,h//650))
             prev = point
         mark(xy(*orbit["current"]), "天宫 · "+orbit["time"], "#ffdc78")
-    if cfg.get("city_enabled"):
+    weather = cfg.get("_weather", {})
+    if cfg.get("city_enabled") or weather.get("ok"):
         label = f'{cfg["city_name"]}  {cfg["city_lat"]:.2f}°, {cfg["city_lon"]:.2f}°'
-        mark(xy(cfg["city_lat"],cfg["city_lon"]),label,"#8fffd8")
+        mark(xy(cfg["city_lat"],cfg["city_lon"]),label,"#8fffd8", weather.get("summary",""))
 
 
 def apply_wallpaper(path, key, config, *, left_text, right_text, output_key):
@@ -337,36 +346,20 @@ def apply_wallpaper(path, key, config, *, left_text, right_text, output_key):
             layout = (layout[0], values["desktop_x"], values["desktop_y"],
                       values["desktop_zoom"], True)
     sat = key.removeprefix("sat_")
-    if sat in ORIGINS and layout[0] != "tile" and any(config.get(k) for k in ("stars","city_enabled","tiangong","hud_enabled")):
+    if sat in ORIGINS and layout[0] != "tile" and (config.get("scene_theme","none") != "none" or any(config.get(k) for k in ("stars","city_enabled","weather_enabled","tiangong","hud_enabled","moon","halo","twinkle","meteors","life_enabled"))):
         with Image.open(path) as raw:
             canvas = _desktop_canvas(raw.convert("RGB"), _get_screen_size(), *layout)
             decorate(canvas, raw.width, layout, sat, config)
-            if config.get("hud_enabled"):
-                from datetime import date, datetime
-                lines = ["ORBIT   /   " + sat.upper() + "    " + datetime.utcnow().strftime("%H:%M UTC"),
-                         f"FRAME   /   {raw.width} × {raw.height} PX"]
-                if config.get("birthday"):
-                    days = (date.today() - date.fromisoformat(config["birthday"])).days
-                    lines.append(f"EARTH   /   T+{days:,} DAYS")
-                if config.get("city_enabled") or config.get("weather_enabled"):
-                    lines.append(f"LOC     /   {config['city_lat']:+.2f}°  {config['city_lon']:+.2f}°")
-                font = _font(["consola.ttf"] + list(_CJK), max(12, canvas.height // 72))
-                draw = ImageDraw.Draw(canvas, "RGBA")
-                step = max(21, canvas.height // 45)
-                y = canvas.height - step * (len(lines) + 3)
-                x = step
-                width = max(draw.textlength(line, font=font) for line in lines) + 32
-                if config.get("watermark", True) and config.get("watermark_y", 0) > 50 and config.get("watermark_x", 100) < 50:
-                    x = canvas.width - width - step
-                draw.rounded_rectangle((x, y, x+width, y+step*len(lines)+16), 8, fill=(4,14,28,202))
-                for i, line in enumerate(lines):
-                    draw.text((x+16, y+9+i*step), line, font=font, fill="#76e6ff" if not i else "#deefff")
+            live = cosmos.panels(canvas, config, sat, raw.size, right_text, _font)
         target = _WATERMARK_DIR / f"{sat}_scene.jpg"
         canvas.save(target, quality=97, subsampling=0)
         if config.get("watermark", True):
             target = watermark_image(str(target), left_text=left_text, right_text=right_text,
                                      output_key=output_key, settings=watermark_settings(config))
-        return set_wallpaper(str(target), key, style="center")
+        ok = set_wallpaper(str(target), key, style="center")
+        if ok and (live or config.get("twinkle") or config.get("meteors")):
+            cosmos.start(target, config, live)
+        return ok
     if config.get("watermark", True):
         marked = watermark_image(path, left_text=left_text, right_text=right_text,
                                  output_key=output_key, desktop=layout,
@@ -516,6 +509,7 @@ def set_wallpaper(image_path: str, date_str: str = None, style: str = "fill",
         )
         if not ok:
             return False
+        cosmos.stop()
         logger.info(f"Wallpaper set (style={style}, pos={pos_x},{pos_y}, scale={scale}): {abs_path}")
         return True
     except Exception as e:

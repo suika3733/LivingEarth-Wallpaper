@@ -68,6 +68,7 @@
           <button type="button" class="side-btn" id="release-open">
             <svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>检查更新
           </button>
+          <button class="side-btn" id="focus-quick" title="直接开始或暂停，更多操作请打开任务中心">◷　番茄钟 · 开始专注</button>
           <button class="side-btn" id="mission-open"><span>◎　任务中心</span><small id="mission-mini"></small></button>
           <div class="side-btn" id="btn-settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 00-.1-1l2-1.5-2-3.5-2.3 1a7 7 0 00-1.7-1l-.3-2.5h-4l-.3 2.5a7 7 0 00-1.7 1l-2.3-1-2 3.5 2 1.5a7 7 0 000 2l-2 1.5 2 3.5 2.3-1a7 7 0 001.7 1l.3 2.5h4l.3-2.5a7 7 0 001.7-1l2.3 1 2-3.5-2-1.5a7 7 0 00.1-1z"/></svg>
@@ -536,7 +537,7 @@
         <div class="modal-title"><span class="modal-ico">&#9881;</span> 设置</div>
         <button class="modal-close" data-close>&#10005;</button>
       </div>
-<nav id="preferences"><button data-pref="0" aria-pressed="true">壁纸构图</button><button data-pref="1" aria-pressed="false">城市与天气</button><button data-pref="2" aria-pressed="false">计时与 HUD</button><button data-pref="3" aria-pressed="false">水印</button><button data-pref="4" aria-pressed="false">数据源</button><button data-pref="5" aria-pressed="false">系统</button></nav>
+<nav id="preferences"><button data-pref="0" aria-pressed="true">壁纸构图</button><button data-pref="1" aria-pressed="false">城市与天气</button><button data-pref="2" aria-pressed="false">计时与 HUD</button><button data-pref="3" aria-pressed="false">水印</button><button data-pref="4" aria-pressed="false">数据源</button><button data-pref="5" aria-pressed="false">太空主题</button><button data-pref="6" aria-pressed="false">系统</button></nav>
       <div class="modal-body">
 <section class="pref" >        <div class="form-row">
           <label>壁纸样式</label>
@@ -603,7 +604,7 @@
           <div class="form-hint">图层仅用于非平铺卫星壁纸，随壁纸刷新。背面或裁剪范围外的标记会隐藏。位置为整盘投影估算。</div>
           <div class="form-hint">保存后重新点击「设为壁纸」或等待自动更新。</div>
         </div>
-<div class="form-hint">开启天气后，任务中心会向 Open-Meteo 发送所选经纬度。无需开启地图标记。</div></section>
+<div class="form-hint">开启后向 Open-Meteo 发送所选坐标。天气显示在整盘卫星壁纸的城市上方，随壁纸刷新。即使关闭城市标记也会显示城市名。</div></section>
 <section class="pref" hidden><div class="form-row">
 <label for="birthday">地球生命计时器 · 出生日期</label>
 <input class="text-input" type="date" id="birthday">
@@ -617,7 +618,17 @@
 <label><input id="focus_sound" type="checkbox"> 阶段结束时播放系统提示音</label>
 <div class="form-hint">修改时长后计时将重置。保存后从侧栏「任务中心」开始专注。</div></div>
 <div class="form-row"><label><input id="hud_enabled" type="checkbox"> 在卫星壁纸上显示 HUD 信息面板</label>
-<div class="form-hint">显示卫星代号、生成时间、原图尺寸，以及已启用的坐标和生命天数。随非平铺整盘壁纸刷新。</div></div></section>
+<label><input id="life_enabled" type="checkbox"> 在壁纸上显示生命计时器（需填写出生日期）</label>
+<div class="orbit-columns">
+<label>卫星遥测位置<select class="text-input" id="hud_position"></select></label>
+<label>生命计时位置<select class="text-input" id="life_position"></select></label>
+<label>面板颜色<select class="text-input" id="hud_color"><option value="cyan">冰川蓝</option><option value="mint">极光绿</option><option value="amber">琥珀金</option></select></label>
+<label>面板缩放（65–150%）<input class="text-input" type="number" id="hud_scale" min="65" max="150"></label>
+<label><input type="checkbox" id="show_utc"> 生成时间 UTC</label>
+<label><input type="checkbox" id="show_frame"> 影像尺寸</label>
+<label><input type="checkbox" id="show_stamp"> 观测信息</label>
+<label><input type="checkbox" id="show_location"> 城市坐标</label></div>
+<div class="form-hint">选同一位置时自动叠放。请避开水印。生命计时在软件运行时每秒更新，退出后保留生成时快照。</div></div></section>
 <section class="pref" hidden>        <div class="form-row toggle-row">
           <label>壁纸显示来源和时间</label>
           <div class="switch" id="set-watermark" data-on="true"><span class="switch-knob"></span></div>
@@ -684,6 +695,18 @@
           <input type="text" class="text-input" id="set-apikey" />
           <div class="form-hint">默认使用 DEMO_KEY（每小时限流 30 次），建议申请免费 Key</div>
         </div>
+</section>
+<section class="pref" hidden>
+<div class="form-row"><label>太空主题 · 整盘卫星壁纸</label>
+<select class="text-input" id="scene_theme"><option value="none">无边框 · 深空</option><option value="port">宇航员舷窗</option><option value="base">月球基地</option></select>
+<div class="form-hint">推荐缩小地球，为月球与星空留出空间。</div></div>
+<div class="form-row orbit-options">
+<label><input type="checkbox" id="moon"> 真实月相与地月同框</label>
+<div class="form-hint">按生成时刻计算月相，月面为模拟纹理，位置和大小为艺术构图。</div>
+<label><input type="checkbox" id="halo"> 地球大气层光晕</label>
+<label><input type="checkbox" id="twinkle"> 动态闪烁星空</label>
+<label><input type="checkbox" id="meteors"> 流星掠过</label>
+<div class="form-hint">动态效果需保持软件运行，可收至托盘。开启后会增加资源消耗。切换到时间流逝时停止。</div></div>
 </section>
 <section class="pref" hidden>        <div class="form-row toggle-row">
           <label>自动更新壁纸</label>

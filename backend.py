@@ -522,6 +522,8 @@ class RealEarthBackend:
                 and (source != "sdo" or self.sdo_auto_refresh))
 
     def _apply(self, source, frame=None, revision=None):
+        weather_cfg = self.get_settings() if source == "sat" else {}
+        weather = mission.weather(weather_cfg) if weather_cfg.get("weather_enabled") else {}
         track = orbit.track() if source == "sat" and self.config.get("tiangong") else {}
         with self._lock:
             if revision is not None and not self._can_sync(source, revision):
@@ -537,9 +539,10 @@ class RealEarthBackend:
                 if revision is not None and self._last_sat:
                     options, last, old_path, settings = self._last_sat
                     if options == frame["options"] and settings == self.get_settings():
-                        if observed < last or (observed == last and old_path == frame["path"] and not track.get("ok")):
+                        if observed < last or (observed == last and old_path == frame["path"] and not track.get("ok") and not weather.get("ok")):
                             return {"ok": True, "msg": f"暂无更新，保留 {last:%H:%M} 观测的影像"}
-            if not apply_wallpaper(frame["path"], frame["key"], dict(self.config, _track=track),
+            if not apply_wallpaper(frame["path"], frame["key"], dict(self.config, _track=track,
+                                   _weather=weather if weather_cfg == self.get_settings() else {}),
                                    left_text="来源: " + frame["title"],
                                    right_text=frame["stamp"], output_key=frame["key"]):
                 return {"ok": False, "msg": "壁纸设置失败"}
@@ -650,6 +653,8 @@ class RealEarthBackend:
             if not tl_list_frames(satellite, date):
                 return {"ok": False, "msg": "该日期没有可播放的帧，请先回填"}
             f = max(1, min(30, int(fps or self.config.get("timelapse_fps", 10))))
+            import cosmos
+            cosmos.stop()
             state = self._tl_player.start(
                 satellite, date, fps=f)
             if not state.get("running"):
@@ -937,6 +942,8 @@ class RealEarthBackend:
     def shutdown(self):
         """所有退出入口均在 WebView 主循环结束后停止后台任务。"""
         self._clock.stop()
+        import cosmos
+        cosmos.stop()
         if self._tl_player:
             self.stop_live_wallpaper()
 

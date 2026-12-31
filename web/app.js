@@ -1337,6 +1337,10 @@
         watermark_y: Number($("wm-y").value),
         auto_start: $("set-auto-start").dataset.on === "true",
       };
+      if (s.life_enabled && !s.birthday) {
+        window.alert("请在「计时与 HUD」填写出生日期，或关闭壁纸生命计时。");
+        return false;
+      }
       const r = await api().save_settings(s);
       if (r.ok) {
         state.settings = { ...state.settings, ...s };

@@ -3,7 +3,13 @@ const Mission = (() => {
   const put = (id, value) => el(id).textContent = value;
   const pad = n => String(n).padStart(2, '0');
   const visible = () => el('mission-modal').classList.contains('show');
-  const flags = ['weather_enabled','hud_enabled','focus_sound'];
+  const choices = ['life_position','hud_position','scene_theme','hud_color'];
+  for (const id of ['life_position','hud_position']) {
+    ['左上','中上','右上','左中','居中','右中','左下','中下','右下'].forEach((label,i)=>{
+      el(id).add(new Option(label,'tmb'[Math.floor(i/3)]+'lcr'[i%3]));
+    });
+  }
+  const flags = ['life_enabled','moon','halo','meteors','twinkle','show_frame','show_location','show_utc','show_stamp','weather_enabled','hud_enabled','focus_sound'];
   let cfg = {}, end = 0, left = 1500, rest = false, rounds = 0, paused = false;
   let weatherRequest = 0;
   const duration = () => 60 * (rest ? cfg.rest_minutes : cfg.focus_minutes);
@@ -29,6 +35,7 @@ const Mission = (() => {
     const mode = rest ? '休息' : '专注';
     const time = pad(Math.floor(left/60))+':'+pad(left%60);
     put('mission-mini', end ? time : paused ? '已暂停' : rest ? '待休息' : rounds ? '待专注' : '');
+    put('focus-quick','◷　番茄钟 · '+(end ? '暂停' : paused ? '继续' : '开始')+mode);
     if (!visible()) return;
     put('clock', time);
     put('phase', '04　/　星际番茄钟　·　'+mode+'　·　本次已完成 '+rounds+' 轮');
@@ -84,6 +91,7 @@ const Mission = (() => {
     alarm();
     tick();
   };
+  el('focus-quick').onclick = () => el('start-focus').click();
   el('reset-focus').onclick = reset;
   el('skip-focus').onclick = () => { rest = !rest; reset(); };
   setInterval(()=>{ if (visible() || end) tick(); }, 500);
@@ -95,12 +103,13 @@ const Mission = (() => {
       const soundChanged = next.focus_sound!==cfg.focus_sound;
       cfg = next;
       for (const key of flags) el(key).checked = !!cfg[key];
-      for (const key of ['birthday','focus_minutes','rest_minutes']) el(key).value = cfg[key];
+      for (const key of [...choices,'hud_scale','birthday','focus_minutes','rest_minutes']) el(key).value = cfg[key];
       if (changed) { rest = false; reset(); }
       else if (soundChanged && end) alarm();
     },
     values() {
-      const values = {birthday:el('birthday').value};
+      const values = {hud_scale:Number(el('hud_scale').value), birthday:el('birthday').value};
+      for (const key of choices) values[key] = el(key).value;
       for (const key of flags) values[key] = el(key).checked;
       for (const key of ['focus_minutes','rest_minutes']) values[key] = Number(el(key).value);
       return values;
