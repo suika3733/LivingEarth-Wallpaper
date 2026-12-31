@@ -26,6 +26,8 @@ def run():
             "set_source": app.set_source, "set_satellite": app.set_satellite,
             "get_satellites": app.get_satellites, "set_layers": app.set_layers,
             "fetch_satellite": lambda: dict(ok=False, msg="offline fixture"),
+            "city_weather": lambda: dict(ok=True, summary="晴  21°C", detail="湿度 40%", local="12:00"),
+            "focus_alarm": lambda seconds: None,
             "init": app.get_initial_state, "save_settings": app.save_settings,
             "check_release": lambda: next(checks),
             "track_station": lambda: dict(ok=True, current=points[90], points=points,
@@ -56,13 +58,32 @@ def run():
         page.click("#btn-settings")
         page.click('[data-scene="300,0,136"]')
         page.check("#stars")
+        page.click('[data-pref="1"]')
         page.check("#city_enabled")
         page.fill("#city_name", "杭州")
         page.click("#city-find")
         page.wait_for_function("document.getElementById('city_lat').value==='30.29'")
+        page.check("#weather_enabled")
+        page.click('[data-pref="2"]')
+        page.fill("#birthday", "2000-01-01")
+        page.fill("#focus_minutes", "15")
+        page.check("#hud_enabled")
         page.click("#set-save")
         page.wait_for_selector("#settings-modal", state="hidden")
         assert app.config["desktop_y"] == 136 and app.config["stars"]
+        assert app.config["hud_enabled"] and app.config["weather_enabled"]
+        page.click("#mission-open")
+        page.wait_for_function("document.getElementById('weather-now').textContent.includes('21°C')")
+        assert "天" in page.inner_text("#earth-days")
+        assert page.inner_text("#clock") == "15:00"
+        page.click("#start-focus")
+        assert page.inner_text("#start-focus") == "暂停"
+        page.click("#start-focus")
+        assert page.inner_text("#start-focus") == "继续"
+        page.click("#reset-focus")
+        page.click("#skip-focus")
+        assert page.inner_text("#clock") == "05:00"
+        page.keyboard.press("Escape")
         page.click("#release-open")
         page.get_by_text("连接超时", exact=True).wait_for()
         page.click("#release-retry")

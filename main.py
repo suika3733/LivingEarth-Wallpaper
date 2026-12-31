@@ -8,6 +8,7 @@ import sys
 
 import webview
 import threading
+import mission
 import updates
 import orbit
 
@@ -26,6 +27,7 @@ class Api:
 
     def __init__(self):
         self._backend = RealEarthBackend()
+        self._alarm = None
         self._updating = threading.Lock()
         self._window_ref = None  # 下划线前缀，避免 pywebview 递归暴露
         self._maximized = False
@@ -179,6 +181,18 @@ class Api:
 
     def save_settings(self, s):
         return self._backend.save_settings(s)
+
+    def city_weather(self):
+        return mission.weather(self._backend.get_settings())
+
+    def focus_alarm(self, seconds):
+        if self._alarm:
+            self._alarm.cancel()
+        if 0 < seconds <= 7200:
+            import winsound
+            self._alarm = threading.Timer(seconds, winsound.MessageBeep)
+            self._alarm.daemon = True
+            self._alarm.start()
 
     def track_station(self):
         return orbit.track()

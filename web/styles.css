@@ -867,3 +867,22 @@ button.side-btn { border: 0; background: transparent; font-family: inherit; }
 .layer-line{grid-template-columns:minmax(0,1fr)}
 #layer-demo[hidden]{display:none}
 .layer-actions output{min-width:40px;text-align:right;color:#91e6ff}
+
+#settings-modal .modal, #mission-modal .modal { width:min(620px,94vw); max-height:90vh; }
+#settings-modal .modal { height:min(690px,90vh); }
+#settings-modal .modal-body { flex:1; }
+#preferences { display:flex; padding:10px 14px; gap:4px; border-bottom:1px solid var(--border-subtle); }
+#preferences button { flex:1; padding:9px 0; font:inherit; font-size:12px; border:0; border-radius:7px; background:transparent; color:var(--text-secondary); cursor:pointer; }
+#preferences button:hover, #preferences [aria-pressed=true] { color:#84ecff; background:#113446; }
+.pref:not([hidden]) { display:grid; gap:19px; }
+.pref .form-row + .form-row { border-top:1px solid var(--border-subtle); padding-top:15px; }
+.pref input { accent-color:#26cce6; color-scheme:dark; }
+#mission-open,#mission-mini { color:#83e6fa; }
+.mission-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.telemetry { padding:15px 18px; border:1px solid #21394d; border-radius:12px; color:#b8cadc; font-size:12px; line-height:1.7; overflow-wrap:anywhere;
+ background:radial-gradient(ellipse at top right,#113246,transparent 72%),#091322; }
+.telemetry small { display:block; color:#79d4e8; letter-spacing:1px; }
+.telemetry strong { display:block; font:600 23px/1.6 Consolas,monospace; color:#edfbff; }
+#clock { font-size:36px; }
+#elapsed { width:100%; height:6px; accent-color:#47e3cf; margin-bottom:10px; }
+#mission-modal .modal-body > * { flex-shrink:0; }

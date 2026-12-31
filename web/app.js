@@ -176,9 +176,10 @@
 
   function renderSettings(settings) {
     state.settings = settings;
+    Mission.render(settings);
     for (const id of ["stars","tiangong","city_enabled"]) $(id).checked = !!settings[id];
     for (const id of ["city_name","city_lat","city_lon"]) $(id).value = settings[id] ?? "";
-    $("city-fields").hidden = !$("city_enabled").checked;
+    $("city-fields").hidden = !settings.city_enabled && !settings.weather_enabled;
     $("city-list").hidden = true;
     $("wp-preview").classList.toggle("star-sample", !!settings.stars);
     syncSeg("set-style-seg", settings.wallpaper_style);
@@ -1316,6 +1317,7 @@
       const style = activeVal("set-style-seg") || "fill";
       const s = {
         stars: $("stars").checked, tiangong: $("tiangong").checked,
+        ...Mission.values(),
         city_enabled: $("city_enabled").checked, city_name: $("city_name").value,
         city_lat: $("city_lat").value, city_lon: $("city_lon").value,
         api_key: $("set-apikey").value,
@@ -1338,6 +1340,7 @@
       const r = await api().save_settings(s);
       if (r.ok) {
         state.settings = { ...state.settings, ...s };
+        Mission.render(state.settings);
         closeModal("settings-modal");
         return true;
       }

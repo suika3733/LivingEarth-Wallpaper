@@ -337,10 +337,30 @@ def apply_wallpaper(path, key, config, *, left_text, right_text, output_key):
             layout = (layout[0], values["desktop_x"], values["desktop_y"],
                       values["desktop_zoom"], True)
     sat = key.removeprefix("sat_")
-    if sat in ORIGINS and layout[0] != "tile" and any(config.get(k) for k in ("stars","city_enabled","tiangong")):
+    if sat in ORIGINS and layout[0] != "tile" and any(config.get(k) for k in ("stars","city_enabled","tiangong","hud_enabled")):
         with Image.open(path) as raw:
             canvas = _desktop_canvas(raw.convert("RGB"), _get_screen_size(), *layout)
             decorate(canvas, raw.width, layout, sat, config)
+            if config.get("hud_enabled"):
+                from datetime import date, datetime
+                lines = ["ORBIT   /   " + sat.upper() + "    " + datetime.utcnow().strftime("%H:%M UTC"),
+                         f"FRAME   /   {raw.width} × {raw.height} PX"]
+                if config.get("birthday"):
+                    days = (date.today() - date.fromisoformat(config["birthday"])).days
+                    lines.append(f"EARTH   /   T+{days:,} DAYS")
+                if config.get("city_enabled") or config.get("weather_enabled"):
+                    lines.append(f"LOC     /   {config['city_lat']:+.2f}°  {config['city_lon']:+.2f}°")
+                font = _font(["consola.ttf"] + list(_CJK), max(12, canvas.height // 72))
+                draw = ImageDraw.Draw(canvas, "RGBA")
+                step = max(21, canvas.height // 45)
+                y = canvas.height - step * (len(lines) + 3)
+                x = step
+                width = max(draw.textlength(line, font=font) for line in lines) + 32
+                if config.get("watermark", True) and config.get("watermark_y", 0) > 50 and config.get("watermark_x", 100) < 50:
+                    x = canvas.width - width - step
+                draw.rounded_rectangle((x, y, x+width, y+step*len(lines)+16), 8, fill=(4,14,28,202))
+                for i, line in enumerate(lines):
+                    draw.text((x+16, y+9+i*step), line, font=font, fill="#76e6ff" if not i else "#deefff")
         target = _WATERMARK_DIR / f"{sat}_scene.jpg"
         canvas.save(target, quality=97, subsampling=0)
         if config.get("watermark", True):

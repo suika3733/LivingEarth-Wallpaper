@@ -52,6 +52,9 @@ ACCENTS = {
 }
 
 
+import mission
+
+
 class RealEarthBackend:
     def __init__(self):
         self._lock = threading.RLock()
@@ -814,6 +817,7 @@ class RealEarthBackend:
         return {
             "stars": self.config.get("stars", False),
             "tiangong": self.config.get("tiangong", False),
+            **{k: self.config.get(k, v) for k, v in mission.DEFAULTS.items()},
             "city_enabled": self.config.get("city_enabled", False),
             "city_name": self.config.get("city_name", ""),
             "city_lat": self.config.get("city_lat", ""),
@@ -841,7 +845,11 @@ class RealEarthBackend:
         if changes.get("jma_product") not in JMA_PRODUCTS:
             changes["jma_product"] = "trm"
         changes["city_name"] = str(changes["city_name"]).strip()[:28]
-        if changes["city_enabled"]:
+        try:
+            mission.validate(changes)
+        except (ValueError, TypeError):
+            return {"ok": False, "msg": "请检查出生日期和专注、休息时长（整数分钟）"}
+        if changes["city_enabled"] or changes["weather_enabled"]:
             try:
                 lat, lon = float(changes["city_lat"]), float(changes["city_lon"])
                 if not changes["city_name"] or not (-90 <= lat <= 90 and -180 <= lon <= 180):

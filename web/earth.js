@@ -1,7 +1,7 @@
 (() => {
   const get = id => document.getElementById(id);
   const api = () => window.pywebview.api;
-  get("city_enabled").onchange = e => get("city-fields").hidden = !e.target.checked;
+  get("city_enabled").onchange = e => get("city-fields").hidden = !e.target.checked && !get("weather_enabled").checked;
   get("stars").onchange = e => get("wp-preview").classList.toggle("star-sample", e.target.checked);
   const list = get("city-list"), msg = get("city-msg");
   let results = [];
