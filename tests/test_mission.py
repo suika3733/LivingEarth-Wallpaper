@@ -37,3 +37,14 @@ class MissionTests(unittest.TestCase):
             im = Image.new("RGB", (800, 600))
             cosmos.foreground(im, dict(moon=True, scene_theme=theme),400,300,500,500)
             self.assertTrue(im.getbbox())
+
+    def test_positions_and_limb(self):
+        import cosmos
+        from PIL import Image, ImageDraw
+        for invalid in ({"life":[0,101,100]},{"hud":[0,1]}, {"moon":[0,0,300]}):
+            with self.assertRaises(ValueError):
+                mission.validate(dict(mission.DEFAULTS,layer_positions=invalid))
+        im = Image.new("RGB",(640,480))
+        ImageDraw.Draw(im).pieslice((120,40,520,440),-90,90,fill="white")
+        cosmos.background(im,dict(halo=True),320,240,400,400)
+        self.assertGreater(im.getpixel((521,240))[2],im.getpixel((119,240))[2])

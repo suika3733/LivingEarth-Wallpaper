@@ -294,7 +294,7 @@ def smoke_test():
     assert 0 <= MoonPhase(Time.Now()) < 360
     from export import _export_mp4, _export_gif
     from config import APP_VERSION
-    for name in ("index.html", "app.js", "mission.js", "earth.js", "land.js", "styles.css", "logo.png"):
+    for name in ("index.html", "app.js", "mission.js", "positions.js", "moon.png", "port.png", "base.png", "earth.js", "land.js", "styles.css", "logo.png"):
         if not Path(resource_path(os.path.join("web", name))).is_file():
             raise RuntimeError("缺少界面文件 " + name)
     with Image.open(resource_path("docs/app.ico")) as icon:

@@ -301,7 +301,7 @@ def decorate(canvas, original, layout, sat, cfg):
         if point:
             return (cx+(point[0]-.5)*tw, cy+(point[1]-.5)*th)
 
-    def mark(point, label, color, above=""):
+    def mark(point, label, color, above="", layer="city"):
         if not point:
             return
         x,y = point
@@ -309,11 +309,18 @@ def decorate(canvas, original, layout, sat, cfg):
             return
         radius = max(4, round(h/210))
         draw.ellipse((x-radius,y-radius,x+radius,y+radius), fill=color, outline="white", width=2)
-        font = _font(_CJK, max(13, round(h/70)))
+        manual = cfg.get("layer_positions",{}).get(layer)
+        font = _font(_CJK, max(10, round(max(13,h/70)*(manual[2]/100 if manual else 1))))
         width = max(draw.textlength(t, font=font) for t in (label, above))
         left = x+radius+6 if x+width+radius+10<w else max(2,x-width-radius-6)
         gap = font.size + 7 if above else 0
         top = max(gap+2, min(y-font.size*.65,h-font.size-8))
+        if manual:
+            left = 5 + round(max(0,w-width-10)*manual[0]/100)
+            top = gap+4 + round(max(0,h-gap-font.size-14)*manual[1]/100)
+            end = (min(max(x,left),left+width),min(max(y,top-gap),top+font.size))
+            draw.line(((x,y),end),fill="#07111f",width=3)
+            draw.line(((x,y),end),fill=color,width=1)
         if above:
             draw.text((left,top-gap),above,fill="#ffffff",font=font,stroke_width=2,stroke_fill="#061322")
         draw.text((left,top),label,fill=color,font=font,
@@ -327,7 +334,7 @@ def decorate(canvas, original, layout, sat, cfg):
             if point and prev and (i<=90 or i%2):
                 draw.line([prev,point], fill="#58dcff" if i<=90 else "#fae5a0", width=max(2,h//650))
             prev = point
-        mark(xy(*orbit["current"]), "天宫 · "+orbit["time"], "#ffdc78")
+        mark(xy(*orbit["current"]), "天宫 · "+orbit["time"], "#ffdc78", layer="station")
     weather = cfg.get("_weather", {})
     if cfg.get("city_enabled") or weather.get("ok"):
         label = f'{cfg["city_name"]}  {cfg["city_lat"]:.2f}°, {cfg["city_lon"]:.2f}°'

@@ -6,90 +6,110 @@ import random
 import threading
 import time
 
-from PIL import Image, ImageDraw
+from pathlib import Path
+from statistics import median
+from PIL import Image, ImageDraw, ImageFilter, ImageChops
 
 _worker = None
 log = logging.getLogger(__name__)
 
 
+ASSETS = Path(__file__).resolve().parent / "web"
+
+
 def background(image, cfg, cx, cy, tw, th):
+    """Estimate the visible limb from sunlit rays, then scatter local light."""
     if not cfg.get("halo"):
         return
-    draw = ImageDraw.Draw(image, "RGBA")
-    size = max(8, int(min(tw, th, image.height)*.038))
-    for n in range(size, 0, -1):
-        alpha = round(160*math.exp(-4*n/size))
-        draw.ellipse((cx-tw/2-n, cy-th/2-n, cx+tw/2+n, cy+th/2+n),
-                     outline=(68, 184, 255, alpha), width=2)
+    w, h = image.size
+    radii = []
+    for i in range(120):
+        angle = i*math.pi/60
+        dx, dy = tw*.5*math.cos(angle), th*.5*math.sin(angle)
+        for step in range(500, 449, -1):
+            x, y = round(cx+dx*step/500), round(cy+dy*step/500)
+            if not (0 <= x < w and 0 <= y < h):
+                break
+            if max(image.getpixel((x,y))) > 36:
+                radii.append(step/500)
+                break
+    radius = median(radii) if radii else .99
+    rx, ry = tw*radius/2, th*radius/2
+    scale = max(1, min(rx,ry)*.004)
+    limb = Image.new("L",image.size)
+    ImageDraw.Draw(limb).ellipse((cx-rx,cy-ry,cx+rx,cy+ry),outline=255,width=max(1,round(scale)))
+    if limb.getbbox() is None:
+        return
+    light = image.convert("L").filter(ImageFilter.GaussianBlur(6*scale))
+    light = light.point(lambda v: min(255, 15+v*2.8))
+    scatter = Image.new("RGB",image.size)
+    for blur, color in ((4.5,(29,88,208)),(1.35,(46,148,255)),(.55,(146,210,255))):
+        mask = limb.filter(ImageFilter.GaussianBlur(scale*blur))
+        mask = ImageChops.multiply(mask,light)
+        layer = Image.new("RGB",image.size)
+        layer.paste(color,(0,0,w,h),mask)
+        scatter = ImageChops.screen(scatter,layer)
+    image.paste(ImageChops.screen(image,scatter))
 
 
 def lunar_disc(diameter, phase):
-    # Sun direction in the view plane. Waxing light is on the right.
-    rng = random.Random(39)
-    moon = Image.new("RGBA", (diameter, diameter))
-    sun = math.radians(phase)
-    sx, sz = math.sin(sun), -math.cos(sun)
+    """Apply the calculated solar direction to the near-side texture."""
+    with Image.open(ASSETS/"moon.png") as src:
+        bounds = src.getchannel("A").point(lambda a: 255 if a>128 else 0).getbbox()
+        moon = src.crop(bounds).resize((diameter,diameter),Image.Resampling.LANCZOS)
+    sx,sz = math.sin(math.radians(phase)), -math.cos(math.radians(phase))
     radius = diameter/2
     pixels = moon.load()
     for j in range(diameter):
         y = (j+.5)/radius-1
         for i in range(diameter):
             x = (i+.5)/radius-1
-            if x*x+y*y >= 1:
-                continue
-            z = math.sqrt(1-x*x-y*y)
-            light = max(0, sx*x+sz*z)**.42
-            maria = math.sin(11*x+3*y)*math.cos(8*y-2*x)+.4*math.cos(24*x+17*y)
-            v = int(19+light*(195+min(0,maria)*50+rng.uniform(-19,19)))
-            pixels[i,j] = (v,v+2,v+7,255)
+            z = math.sqrt(max(0,1-x*x-y*y))
+            light = .065+.93*max(0,sx*x+sz*z)**.33
+            r,g,b,a = pixels[i,j]
+            pixels[i,j] = int(r*light),int(g*light),int(b*light),a
     return moon
 
 
 def foreground(image, cfg, cx, cy, tw, th):
     w,h = image.size
-    d = ImageDraw.Draw(image)
+    theme = cfg.get("scene_theme")
     if cfg.get("moon"):
         from astronomy import MoonPhase, Time
-        size = max(24, int(min(w,h)*.145))
-        moon = lunar_disc(size, MoonPhase(Time.Now()))
-        points = [(int(w*x-size/2),int(h*y-size/2)) for x in (.16,.84) for y in (.23,.7)]
-        pos = max(points,key=lambda p: ((p[0]+size/2-cx)/tw)**2+((p[1]+size/2-cy)/th)**2)
-        image.paste(moon,pos,moon)
-    theme = cfg.get("scene_theme")
-    if theme == "port":
-        r = int(min(w,h)*.27)
-        for ratio,color in [(0,"#08101b"),(.012,"#50657b"),(.017,"#202e40"),
-                            (.043,"#0a111c"),(.049,"#7a8c98"),(.052,"#18242d"),(.058,"#090e16")]:
-            n = int(h*ratio)
-            d.rounded_rectangle((n,n,w-n-1,h-n-1),r-n,outline=color,width=max(2,h//120))
-        mask = Image.new("L",image.size,255)
-        ImageDraw.Draw(mask).rounded_rectangle((0,0,w-1,h-1),r,fill=0)
-        image.paste("#070c14",(0,0,w,h),mask)
-        for i in range(1,10):
-            x = w*i//10
-            for y in (h//32,h-h//32):
-                a = max(3,h//180)
-                d.ellipse((x-a,y-a,x+a,y+a),fill="#0d1520",outline="#8b9baa")
-                d.line((x-a//2,y,x+a//2,y),fill="#5c7690")
-    if theme == "base":
-        rng = random.Random(81)
-        for row,color in [(.84,"#606473"),(.88,"#373e50"),(.92,"#192130")]:
-            ridge = [(x,h*(row+.018*math.sin(17*x/w)+rng.uniform(-.012,.012)))
-                     for x in range(0,w+24,24)]
-            d.polygon(ridge+[(w,h),(0,h)],fill=color)
-        for _ in range(w//8):
-            x,y = rng.randrange(w),rng.randrange(int(h*.95),h)
-            a = rng.randrange(2,13)
-            d.ellipse((x-a,y-2,x+a,y+2),fill="#101724",outline="#313b4c")
-        x,y,u = int(w*.68),int(h*.91),max(4,h//75)
-        for shift,r in [(0,5),(9,3)]:
-            m = x+shift*u
-            d.pieslice((m-r*u,y-r*u,m+r*u,y+r*u),180,360,fill="#8392a7",outline="#d5e3ee",width=2)
-            d.rectangle((m-r*u,y-u,m+r*u,y+u),fill="#263347")
-            for k in range(1-r,r,2):
-                d.rectangle((m+k*u,y-u//2,m+k*u+u,y),fill="#ffc985")
-        d.line((x-7*u,y,x-7*u,y-9*u),fill="#afbed1",width=3)
-        d.ellipse((x-7*u-3,y-9*u-3,x-7*u+3,y-9*u+3),fill="#ff6847")
+        manual = cfg.get("layer_positions",{}).get("moon")
+        size = max(24,round(min(w,h)*.125*(manual[2]/100 if manual else 1)))
+        points = [(w*x,h*y) for x in (.17,.83) for y in (.24,.55)]
+        def clearance(p):
+            return math.hypot((p[0]-cx)/(tw/2),(p[1]-cy)/(th/2))
+        x,y = max(points,key=clearance)
+        # Keep the moon behind Earth's limb even in tight horizon crops.
+        moon = lunar_disc(size,MoonPhase(Time.Now()))
+        left,top = round(x-size/2),round(y-size/2)
+        sky = Image.new("L",moon.size,255)
+        ImageDraw.Draw(sky).ellipse((cx-left-tw/2,cy-top-th/2,cx-left+tw/2,cy-top+th/2),fill=0)
+        if manual:
+            left, top = round((w-size)*manual[0]/100),round((h-size)*manual[1]/100)
+            image.paste(moon,(left,top),moon)
+        else:
+            image.paste(moon,(left,top),ImageChops.multiply(sky,moon.getchannel("A")))
+    if theme in ("port","base"):
+        with Image.open(ASSETS/(theme+".png")) as src:
+            if theme == "base":
+                # Keep the habitat in view on narrow screens. Tile only bare terrain on ultrawide.
+                width = min(w,round(h*2.15))
+                height = round(width*src.height/src.width)
+                art = src.resize((width,height),Image.Resampling.LANCZOS)
+                if width<w:
+                    strip = art.crop((0,0,width//2,height))
+                    x = w-width
+                    while x>0:
+                        strip = strip.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                        x -= strip.width
+                        image.paste(strip,(x,h-height),strip)
+                image.paste(art,(w-width,h-height),art)
+            else:
+                art = src.resize((w,h),Image.Resampling.LANCZOS)
+                image.paste(art,(0,0),art)
 
 
 def panels(image, cfg, sat, size, stamp, font_factory):
@@ -105,9 +125,14 @@ def panels(image, cfg, sat, size, stamp, font_factory):
         height = step*len(lines)+18
         x = round((w-width-16)*"lcr".index(pos[1])/2)+8
         y = round((h-height-2*step)*"tmb".index(pos[0])/2)+step
-        if pos in offsets:
+        point = cfg.get("layer_positions",{}).get("life" if dynamic else "hud")
+        if point:
+            x = 8+round(max(0,w-width-16)*point[0]/100)
+            y = step+round(max(0,h-height-2*step)*point[1]/100)
+        elif pos in offsets:
             y = offsets[pos]-height-8 if pos[0]=="b" else offsets[pos]+8
-        offsets[pos] = y if pos[0]=="b" else y+height
+        if not point:
+            offsets[pos] = y if pos[0]=="b" else y+height
 
         def paint(target, rows):
             draw = ImageDraw.Draw(target)
@@ -165,10 +190,14 @@ def _animate(event,path,cfg,clock):
             base = source.convert("RGBA")
         w,h = base.size
         rng = random.Random(726)
+        def sky(x,y):
+            if cfg.get("scene_theme") == "port":
+                return .105*w < x < .895*w and .12*h < y < .88*h
+            return cfg.get("scene_theme") != "base" or y < .55*h
         stars = []
         for _ in range(900):
             x,y = rng.randrange(w),rng.randrange(h)
-            if max(base.getpixel((x,y))[:3]) < 16:
+            if sky(x,y) and max(base.getpixel((x,y))[:3]) < 16:
                 stars.append((x,y,rng.random()*7))
         desktop.create()
         last = 0
@@ -187,7 +216,7 @@ def _animate(event,path,cfg,clock):
                 for i in range(80):
                     offset = int(h*((t%9-.8)*.26-i*.0015))
                     a,b = x-offset,y+offset//2
-                    if 0<=a<w and 0<=b<h and max(base.getpixel((a,b))[:3])<40:
+                    if 0<=a<w and 0<=b<h and sky(a,b) and max(base.getpixel((a,b))[:3])<40:
                         v = 250-i*3
                         d.line((a,b,a+2,b-1),fill=(v*3//4,v,v))
             if clock:

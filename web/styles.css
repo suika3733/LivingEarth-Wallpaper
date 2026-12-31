@@ -893,3 +893,13 @@ button.side-btn { border: 0; background: transparent; font-family: inherit; }
 #focus-quick { color:#ffc197; }
 .sidebar-bottom { overflow-y:auto; }
 #preferences button { flex:auto; }
+
+#layer-choice { width:46%; }
+#layer-stage { cursor:crosshair; touch-action:none; user-select:none; max-height:42vh; }
+#layer-earth { position:absolute; transform:translate(-50%,-50%); background:radial-gradient(closest-side,#33688c,#142337 96%,transparent) center/100% 100%; }
+#layer-art { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.stage-item { position:absolute; cursor:grab; background:#091426dc; padding:.4em .75em; color:#bbdfeb; white-space:nowrap; border-radius:4px; }
+.stage-item.moving { outline:1px solid #69daff; z-index:2; color:white; }
+.stage-item[data-layer=moon] { aspect-ratio:1; padding:0; border-radius:50%; background:url(moon.png) center/contain; }
+.layer-control { display:grid; grid-template-columns:42px 1fr 46px; gap:10px; align-items:center; }
+.layer-control output { text-align:right; color:#86dbf6; }

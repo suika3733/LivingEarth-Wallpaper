@@ -67,6 +67,7 @@ const Mission = (() => {
     document.querySelectorAll('.pref').forEach((section,i)=>section.hidden = i!==index);
     document.querySelectorAll('[data-pref]').forEach((button,i)=>button.setAttribute('aria-pressed',String(i===index)));
     document.querySelector('#settings-modal .modal-body').scrollTop = 0;
+    if (index===7) Positions.preview();
   }
   document.querySelectorAll('[data-pref]').forEach((button,i)=>button.onclick=()=>tab(i));
   el('weather_enabled').onchange = () => {
@@ -102,13 +103,14 @@ const Mission = (() => {
       const changed = next.focus_minutes!==cfg.focus_minutes || next.rest_minutes!==cfg.rest_minutes;
       const soundChanged = next.focus_sound!==cfg.focus_sound;
       cfg = next;
+      Positions.load(cfg.layer_positions);
       for (const key of flags) el(key).checked = !!cfg[key];
       for (const key of [...choices,'hud_scale','birthday','focus_minutes','rest_minutes']) el(key).value = cfg[key];
       if (changed) { rest = false; reset(); }
       else if (soundChanged && end) alarm();
     },
     values() {
-      const values = {hud_scale:Number(el('hud_scale').value), birthday:el('birthday').value};
+      const values = {layer_positions:Positions.values(),hud_scale:Number(el('hud_scale').value), birthday:el('birthday').value};
       for (const key of choices) values[key] = el(key).value;
       for (const key of flags) values[key] = el(key).checked;
       for (const key of ['focus_minutes','rest_minutes']) values[key] = Number(el(key).value);

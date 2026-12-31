@@ -6,7 +6,7 @@ import requests
 
 DEFAULTS = dict(birthday="", weather_enabled=False, hud_enabled=False,
                 focus_minutes=25, rest_minutes=5, focus_sound=True)
-DEFAULTS.update(life_enabled=False, life_position="br", hud_position="bl",
+DEFAULTS.update(layer_positions={}, life_enabled=False, life_position="br", hud_position="bl",
                 hud_scale=100, hud_color="cyan", show_frame=True, show_location=True,
                 show_stamp=True, show_utc=True, moon=False, halo=False,
                 twinkle=False, meteors=False, scene_theme="none")
@@ -14,6 +14,16 @@ _cache = {}
 
 
 def validate(values):
+    positions = values["layer_positions"]
+    if not isinstance(positions, dict):
+        raise ValueError
+    for name, point in positions.items():
+        if name not in ("life", "hud", "moon", "city", "station"):
+            raise ValueError
+        if not isinstance(point, list) or len(point)!=3 or not all(type(v) is int for v in point):
+            raise ValueError
+        if not (0<=point[0]<=100 and 0<=point[1]<=100 and 50<=point[2]<=180):
+            raise ValueError
     for key in ("life_position", "hud_position"):
         if values[key] not in "tl tc tr ml mc mr bl bc br".split():
             raise ValueError

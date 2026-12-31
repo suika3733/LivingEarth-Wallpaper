@@ -105,9 +105,9 @@ jobs:
             export GH_REPO="$GITHUB_REPOSITORY"
             mkdir previous
             gh release download "$TAG" -p LivingEarth-Wallpaper.exe -p SHA256SUMS.txt -D previous
-            (cd previous && sha256sum --check SHA256SUMS.txt && echo "3b5ae8c5cf71155402346b4fd58504628e3e12dca4e85cf8c7e352fe8c6c6c1d  LivingEarth-Wallpaper.exe" | sha256sum --check)
-            zip -j original-1.5.0.zip previous/*
-            gh release upload "$TAG" original-1.5.0.zip
+            (cd previous && sha256sum --check SHA256SUMS.txt && echo "984743c7a548b9f80a0df0d205b200e917b4ace79a09dfdc6462cb9b15c48f77  LivingEarth-Wallpaper.exe" | sha256sum --check)
+            zip -j backup-5b0231f.zip previous/*
+            gh release upload "$TAG" backup-5b0231f.zip
             echo "本次增强版源码 https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA （原标签及自动源码包仍对应初版）" >> RELEASE_NOTES.md
             trap 'gh release upload "$TAG" previous/LivingEarth-Wallpaper.exe previous/SHA256SUMS.txt --clobber' ERR
             gh release upload "$TAG" LivingEarth-Wallpaper.exe SHA256SUMS.txt --clobber

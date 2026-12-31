@@ -537,7 +537,7 @@
         <div class="modal-title"><span class="modal-ico">&#9881;</span> 设置</div>
         <button class="modal-close" data-close>&#10005;</button>
       </div>
-<nav id="preferences"><button data-pref="0" aria-pressed="true">壁纸构图</button><button data-pref="1" aria-pressed="false">城市与天气</button><button data-pref="2" aria-pressed="false">计时与 HUD</button><button data-pref="3" aria-pressed="false">水印</button><button data-pref="4" aria-pressed="false">数据源</button><button data-pref="5" aria-pressed="false">太空主题</button><button data-pref="6" aria-pressed="false">系统</button></nav>
+<nav id="preferences"><button data-pref="0" aria-pressed="true">壁纸构图</button><button data-pref="1" aria-pressed="false">城市与天气</button><button data-pref="2" aria-pressed="false">计时与 HUD</button><button data-pref="3" aria-pressed="false">水印</button><button data-pref="4" aria-pressed="false">数据源</button><button data-pref="5" aria-pressed="false">太空主题</button><button data-pref="6" aria-pressed="false">系统</button><button data-pref="7" aria-pressed="false">图层位置</button></nav>
       <div class="modal-body">
 <section class="pref" >        <div class="form-row">
           <label>壁纸样式</label>
@@ -628,7 +628,7 @@
 <label><input type="checkbox" id="show_frame"> 影像尺寸</label>
 <label><input type="checkbox" id="show_stamp"> 观测信息</label>
 <label><input type="checkbox" id="show_location"> 城市坐标</label></div>
-<div class="form-hint">选同一位置时自动叠放。请避开水印。生命计时在软件运行时每秒更新，退出后保留生成时快照。</div></div></section>
+<div class="form-hint">在「图层位置」自由拖动，重新选择预设可取消自定义位置。生命计时在软件运行时每秒更新，退出后保留生成时快照。</div></div></section>
 <section class="pref" hidden>        <div class="form-row toggle-row">
           <label>壁纸显示来源和时间</label>
           <div class="switch" id="set-watermark" data-on="true"><span class="switch-knob"></span></div>
@@ -702,7 +702,7 @@
 <div class="form-hint">推荐缩小地球，为月球与星空留出空间。</div></div>
 <div class="form-row orbit-options">
 <label><input type="checkbox" id="moon"> 真实月相与地月同框</label>
-<div class="form-hint">按生成时刻计算月相，月面为模拟纹理，位置和大小为艺术构图。</div>
+<div class="form-hint">按生成时刻计算月相，月面使用写实模拟纹理，位置和大小为艺术构图。</div>
 <label><input type="checkbox" id="halo"> 地球大气层光晕</label>
 <label><input type="checkbox" id="twinkle"> 动态闪烁星空</label>
 <label><input type="checkbox" id="meteors"> 流星掠过</label>
@@ -716,6 +716,24 @@
           <label>登录 Windows 时启动并收至托盘</label>
           <div class="switch" id="set-auto-start" data-on="false"><span class="switch-knob"></span></div>
         </div>
+</section>
+<section class="pref" hidden>
+  <div class="wm-head"><select id="layer-choice" class="text-input" aria-label="调整图层">
+    <option value="hud">卫星遥测</option><option value="life">生命计时</option>
+    <option value="city">城市与天气</option><option value="station">天宫标签</option>
+    <option value="moon">月球</option><option value="wm">水印</option>
+  </select><div><button id="layer-center">居中</button><button id="layer-reset">恢复默认</button></div></div>
+  <div id="layer-stage" class="wp-preview">
+    <div id="layer-earth"></div><div class="wp-preview-cross"></div>
+    <img id="layer-art" alt="" hidden>
+  </div>
+  <div class="form-row">
+    <label class="layer-control">水平<input type="range" id="layer-x" min="0" max="100"><output id="layer-x-out"></output></label>
+    <label class="layer-control">垂直<input type="range" id="layer-y" min="0" max="100"><output id="layer-y-out"></output></label>
+    <label class="layer-control">缩放<input type="range" id="layer-size"><output id="layer-size-out"></output></label>
+    <div class="form-hint" id="layer-mode"></div>
+    <div class="form-hint">拖动标签或点击空白定位，滚轮缩放。预览为示意，图层需在对应分类开启。城市与天宫的引线指向真实位置。</div>
+  </div>
 </section>
       </div>
       <div class="modal-footer">
@@ -795,6 +813,7 @@
       <button class="btn btn-toggle" id="configure-focus">计时与 HUD 设置</button></div>
     </div>
   </div>
+  <script src="positions.js"></script>
   <script src="mission.js"></script>
   <script src="app.js"></script>
 </body>

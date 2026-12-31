@@ -74,12 +74,30 @@ def run():
         page.select_option("#scene_theme", "base")
         page.check("#moon")
         page.check("#twinkle")
+        page.click('[data-pref="7"]')
+        page.select_option("#layer-choice", "life")
+        page.click("#layer-center")
+        page.select_option("#layer-choice", "moon")
+        stage = page.locator("#layer-stage")
+        stage.scroll_into_view_if_needed()
+        node = page.locator('[data-layer="moon"]').bounding_box()
+        page.mouse.move(node["x"]+node["width"]/2,node["y"]+node["height"]/2)
+        page.mouse.down()
+        page.mouse.move(node["x"]+100,node["y"]+40,steps=5)
+        page.mouse.up()
+        assert int(page.input_value("#layer-x")) > 12
         page.click("#set-save")
         page.wait_for_selector("#settings-modal", state="hidden")
         assert app.config["desktop_y"] == 136 and app.config["stars"]
         assert app.config["hud_enabled"] and app.config["weather_enabled"]
         assert app.config["life_position"] == "tl" and app.config["scene_theme"] == "base"
         assert app.config["moon"] and app.config["twinkle"]
+        assert app.config["layer_positions"]["life"] == [50,50,100]
+        assert app.config["layer_positions"]["moon"][0] > 12
+        page.click("#btn-settings")
+        page.click('[data-pref="7"]')
+        assert int(page.input_value("#layer-x")) == app.config["layer_positions"]["moon"][0]
+        page.keyboard.press("Escape")
         page.click("#focus-quick")
         assert "暂停" in page.inner_text("#focus-quick")
         page.click("#focus-quick")
